@@ -41,6 +41,8 @@ export class HyperspaceFx {
   private readonly tmpScale = new THREE.Vector3();
 
   public active = false;
+  /** When true (e.g. inside the Hyperspace Menu), stays 100% immersed in the swirling tunnel! */
+  public sustainedCruise = false;
   private timer = 0;
   private readonly totalDuration = 4.6;
   private midpointTriggered = false;
@@ -177,7 +179,19 @@ export class HyperspaceFx {
     let streakLen = 1.5;
     let flowSpeed = 95;
 
-    if (this.active) {
+    if (this.sustainedCruise) {
+      // Hold full opaque swirling cobalt hyperspace vortex indefinitely while in the Hyperspace Menu!
+      streakOpacity = 1;
+      tunnelOpacity = 1;
+      streakLen = 48;
+      flowSpeed = 420;
+      this.tunnelTex.offset.y -= dt * 2.4;
+      this.tunnelTex.offset.x += dt * 0.14;
+      this.tunnelMesh.rotation.z += dt * 0.32;
+      this.flashMesh.visible = false;
+      const pulse = 0.85 + 0.2 * Math.sin(performance.now() * 0.008);
+      this.cockpitWarpLight.intensity = 2.8 * pulse;
+    } else if (this.active) {
       this.timer += dt;
       const p = this.timer / this.totalDuration;
 

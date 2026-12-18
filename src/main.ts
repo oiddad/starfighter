@@ -15,6 +15,7 @@ import { FlightController } from './engine/flightController.js';
 import { ObjectiveWaypoint, ObjectiveWaypointsHud } from './hud/objectiveWaypoints.js';
 import { TargetLockHud } from './hud/targetLockHud.js';
 import { ChecklistItem, VrChecklistHud } from './hud/vrChecklistHud.js';
+import { VrHyperspaceMenuHud } from './hud/vrHyperspaceMenuHud.js';
 import { DeathStarLevel } from './levels/deathStarLevel.js';
 import { DIFFICULTIES, DifficultyId, LevelId } from './levels/levelTypes.js';
 import { AWingCockpit } from './ships/awingCockpit.js';
@@ -40,6 +41,11 @@ const checklistCardEl = document.getElementById('checklist-card')!;
 const checklistTitleEl = document.getElementById('checklist-title')!;
 const checklistTimerEl = document.getElementById('checklist-timer')!;
 const checklistItemsEl = document.getElementById('checklist-items')!;
+const hyperspaceMenuEl = document.getElementById('hyperspace-menu')!;
+const hsScoreValEl = document.getElementById('hs-score-val')!;
+const btnHsReplay = document.getElementById('btn-hs-replay') as HTMLButtonElement;
+const btnHsAsteroids = document.getElementById('btn-hs-asteroids') as HTMLButtonElement;
+const btnHsHangar = document.getElementById('btn-hs-hangar') as HTMLButtonElement;
 const scoreValEl = document.getElementById('score-val')!;
 const shieldsValEl = document.getElementById('shields-val')!;
 const speedValEl = document.getElementById('speed-val')!;
@@ -84,6 +90,10 @@ let timeSinceLastHit = 99;
 let collisionCooldown = 0;
 let isDesktopPlaying = false;
 let isEnteringVR = false;
+let isInHyperspaceMenu = false;
+let victoryReturnTimer = 0;
+let pendingEnemyExplosions: Array<{ pos: THREE.Vector3; delay: number }> = [];
+let prevMenuTriggerDown = false;
 let fireCooldown = 0;
 let torpedoCooldown = 0;
 let torpedoWasCooling = false;
@@ -127,6 +137,10 @@ scene.add(objectiveWaypointsHud.root);
 const vrChecklistHud = new VrChecklistHud();
 flight.shipRig.add(vrChecklistHud.mesh);
 
+const vrHyperspaceMenuHud = new VrHyperspaceMenuHud();
+flight.shipRig.add(vrHyperspaceMenuHud.root);
+scene.add(vrHyperspaceMenuHud.pointerGroup);
+
 // Build all 3 iconic LEGO Brick Cockpits upfront so ship switching is instant!
 const cockpits: Record<ShipId, StarfighterCockpit> = {
   xwing: new XWingCockpit(getThemesForShip('xwing')[0]),
@@ -143,8 +157,69 @@ let activeCockpit: StarfighterCockpit = cockpits[activeShipId];
 const weapons = new WeaponsAndFx(getThemesForShip(activeShipId)[0].laserColor);
 scene.add(weapons.root);
 
+function openHyperspaceMenu(): void {
+  isInHyperspaceMenu = true;
+  victoryReturnTimer = 0;
+  prevMenuTriggerDown = true; // Prevent accidental instant click if trigger was held at jump
+  hyperspaceFx.active = false;
+  hyperspaceFx.sustainedCruise = true;
+  hsScoreValEl.textContent = String(score);
+  checklistCardEl.classList.add('hidden');
+  desktopCrosshair.classList.remove('active');
+  flightHint.classList.add('hidden');
+  vrChecklistHud.update('', '', [], false);
+
+  if (renderer.xr.isPresenting) {
+    vrHyperspaceMenuHud.setVisible(true, score);
+    hyperspaceMenuEl.classList.add('hidden');
+  } else {
+    vrHyperspaceMenuHud.setVisible(false, score);
+    hyperspaceMenuEl.classList.remove('hidden');
+  }
+}
+
+function closeHyperspaceMenu(): void {
+  isInHyperspaceMenu = false;
+  hyperspaceFx.sustainedCruise = false;
+  hyperspaceMenuEl.classList.add('hidden');
+  vrHyperspaceMenuHud.setVisible(false, score);
+}
+
+function launchMissionFromHyperspaceMenu(levelId: LevelId): void {
+  closeHyperspaceMenu();
+  activeLevelId = levelId;
+  buildMissionAndDifficultyUI();
+  configureActiveLevel(levelId === 'death-star-trench');
+  if (!renderer.xr.isPresenting) {
+    isDesktopPlaying = true;
+    flight.setDesktopActive(true);
+    desktopCrosshair.classList.add('active');
+    flightHint.classList.remove('hidden');
+  }
+  sound.unlock();
+  sound.setEngineActive(true);
+  sound.playDroidChirp();
+}
+
+function returnToHangarFromHyperspaceMenu(): void {
+  closeHyperspaceMenu();
+  const session = renderer.xr.getSession();
+  if (session) {
+    void session.end();
+  } else {
+    setDesktopFlightMode(false);
+  }
+}
+
+btnHsReplay.addEventListener('click', () => launchMissionFromHyperspaceMenu('death-star-trench'));
+btnHsAsteroids.addEventListener('click', () => launchMissionFromHyperspaceMenu('asteroid-field'));
+btnHsHangar.addEventListener('click', () => returnToHangarFromHyperspaceMenu());
+
 // --- Level Activation & Reset (Multiplayer-ready mission lifecycle!) ---
 function configureActiveLevel(triggerArrivalHyperspace: boolean): void {
+  closeHyperspaceMenu();
+  victoryReturnTimer = 0;
+  pendingEnemyExplosions = [];
   const isDeathStar = activeLevelId === 'death-star-trench';
   asteroidWorld.root.visible = !isDeathStar;
   deathStarLevel.root.visible = isDeathStar;
@@ -511,6 +586,7 @@ function updateMissionChecklistAndWaypoints(dt: number, inVR: boolean, active: b
   const ctrlsLeft = deathStarLevel.getRemainingHangarControllersCount();
   const gensLeft = deathStarLevel.getRemainingGeneratorsCount();
   const s0Done = stage !== 'hangars';
+  const sBatDone = stage === 'shields' || stage === 'trench' || stage === 'escaping' || stage === 'destroyed';
   const s1Done = stage === 'trench' || stage === 'escaping' || stage === 'destroyed';
   const s2Done = stage === 'escaping' || stage === 'destroyed';
   const s3Done = stage === 'destroyed';
@@ -521,15 +597,19 @@ function updateMissionChecklistAndWaypoints(dt: number, inVR: boolean, active: b
       status: s0Done ? 'done' : 'active',
     },
     {
-      text: s1Done ? '2. Shield Generators Down!' : `2. Destroy Shield Gens (${gensLeft} left)`,
-      status: s1Done ? 'done' : s0Done ? 'active' : 'pending',
+      text: sBatDone ? '2. Cannon Battery Destroyed!' : '2. Destroy Cannon Battery',
+      status: sBatDone ? 'done' : s0Done ? 'active' : 'pending',
     },
     {
-      text: s2Done ? '3. Exhaust Port Destroyed!' : '3. Torpedo Trench Exhaust Port',
+      text: s1Done ? '3. Shield Generators Down!' : `3. Destroy Shield Gens (${gensLeft} left)`,
+      status: s1Done ? 'done' : sBatDone ? 'active' : 'pending',
+    },
+    {
+      text: s2Done ? '4. Exhaust Port Destroyed!' : '4. Torpedo Trench Exhaust Port',
       status: s2Done ? 'done' : s1Done ? 'active' : 'pending',
     },
     {
-      text: s3Done ? '4. Death Star Destroyed!' : '4. Pull Up & Escape Blast!',
+      text: s3Done ? '5. Death Star Destroyed!' : '5. Pull Up & Escape Blast!',
       status: s3Done ? 'done' : stage === 'escaping' ? 'active' : 'pending',
     },
   ];
@@ -572,6 +652,16 @@ function updateMissionChecklistAndWaypoints(dt: number, inVR: boolean, active: b
         label: 'HANGAR CTRL',
         position: ctrl.position,
         colorHex: 0xff8c24,
+        pulse: true,
+      });
+    }
+  } else if (stage === 'cannon-battery') {
+    if (deathStarLevel.cannonBattery && deathStarLevel.cannonBattery.alive) {
+      waypoints.push({
+        id: deathStarLevel.cannonBattery.id,
+        label: 'CANNON BATTERY',
+        position: deathStarLevel.cannonBattery.position,
+        colorHex: 0xb6ff2e,
         pulse: true,
       });
     }
@@ -758,7 +848,21 @@ function findAimLockTarget(): {
       }
     }
 
-    // 2. Stage 2: Prioritize the 4 giant Shield Generators!
+    // 2. Stage 2: Prioritize Giant Cannon Battery!
+    if (
+      deathStarLevel.stage === 'cannon-battery' &&
+      deathStarLevel.cannonBattery &&
+      deathStarLevel.cannonBattery.alive
+    ) {
+      const bat = deathStarLevel.cannonBattery;
+      evaluate(bat.id, bat.position, bat.radius, 0.48, true, {
+        kind: 'cannon-battery',
+        position: bat.position,
+        isAlive: () => bat.alive,
+      });
+    }
+
+    // 3. Stage 3: Prioritize the 4 giant Shield Generators!
     if (deathStarLevel.stage === 'shields') {
       for (const gen of deathStarLevel.shieldGenerators) {
         if (!gen.alive) continue;
@@ -867,6 +971,15 @@ function collectRadarBlips(): RadarBlip[] {
       for (const ctrl of deathStarLevel.hangarControllers) {
         if (!ctrl.alive) continue;
         tmpRel.subVectors(ctrl.position, shipPos).applyQuaternion(tmpInvShipQuat);
+        radarBlips.push({
+          dx: tmpRel.x / radarRange,
+          dz: -tmpRel.z / radarRange,
+          kind: 'objective',
+        });
+      }
+    } else if (deathStarLevel.stage === 'cannon-battery') {
+      if (deathStarLevel.cannonBattery && deathStarLevel.cannonBattery.alive) {
+        tmpRel.subVectors(deathStarLevel.cannonBattery.position, shipPos).applyQuaternion(tmpInvShipQuat);
         radarBlips.push({
           dx: tmpRel.x / radarRange,
           dz: -tmpRel.z / radarRange,
@@ -984,8 +1097,57 @@ renderer.setAnimationLoop((now) => {
     alertBannerTimer = Math.max(0, alertBannerTimer - dt);
   }
 
+  // Staggered explosions for remaining enemy TIE fighters after Death Star detonates!
+  if (pendingEnemyExplosions.length > 0) {
+    for (let i = pendingEnemyExplosions.length - 1; i >= 0; i--) {
+      pendingEnemyExplosions[i].delay -= dt;
+      if (pendingEnemyExplosions[i].delay <= 0) {
+        const exp = pendingEnemyExplosions.splice(i, 1)[0];
+        weapons.spawnBrickExplosion(exp.pos, 42, 46, false);
+        sound.playBrickExplosion(true);
+      }
+    }
+  }
+
+  // After watching the Death Star & enemy fleet explode (~4s), jump to Hyperspace Menu!
+  if (victoryReturnTimer > 0) {
+    victoryReturnTimer -= dt;
+    if (victoryReturnTimer <= 0) {
+      sound.playHyperspaceJump();
+      hyperspaceFx.triggerJump(() => {
+        openHyperspaceMenu();
+      });
+    }
+  }
+
   if (active) {
     const input = flight.readInputs(renderer);
+
+    // If parked inside the Hyperspace Menu after victory, stream warp stars & laser-pointer select in VR!
+    if (isInHyperspaceMenu) {
+      hyperspaceFx.update(dt, true);
+      sound.updateEngine(0.35, false);
+      if (inVR) {
+        const hoverChanged = vrHyperspaceMenuHud.updatePointer(renderer, seatOffsetGroup, score);
+        if (hoverChanged) {
+          flight.pulseHaptics(renderer, 'right', 0.22, 28);
+        }
+
+        const triggerJustClicked = input.firing && !prevMenuTriggerDown;
+        prevMenuTriggerDown = input.firing;
+
+        if (triggerJustClicked && vrHyperspaceMenuHud.hoveredAction) {
+          flight.pulseHaptics(renderer, 'right', 0.45, 70);
+          sound.playTargetLock();
+          const action = vrHyperspaceMenuHud.hoveredAction;
+          if (action === 'replay') launchMissionFromHyperspaceMenu('death-star-trench');
+          else if (action === 'asteroids') launchMissionFromHyperspaceMenu('asteroid-field');
+          else if (action === 'hangar') returnToHangarFromHyperspaceMenu();
+        }
+      }
+      renderer.render(scene, camera);
+      return;
+    }
 
     // 1. S-Foils Toggle (X-Wing!)
     if (input.toggleSFoilsPressed && stats.hasSFoils) {
@@ -1152,12 +1314,18 @@ renderer.setAnimationLoop((now) => {
           sound.playBrickExplosion(true);
         },
         onDeathStarDestroyed: (center) => {
-          aiSquadron.setSpawningEnabled(false);
-          addScore(1500);
+          const enemyPositions = aiSquadron.destroyAllEnemies();
+          addScore(1500 + enemyPositions.length * 100);
           weapons.spawnBrickExplosion(center, 260, 185, false, true, 3.8);
+          // Stagger every remaining enemy TIE fighter exploding right after the Death Star!
+          enemyPositions.forEach((p, idx) => {
+            pendingEnemyExplosions.push({ pos: p, delay: 0.12 + idx * 0.08 });
+          });
+          showAlertBanner('VICTORY! ENEMY FLEET DESTROYED!', 3.8);
           sound.playDeathStarExplosion();
           activeCockpit.triggerDroidExcitement();
           flight.pulseHaptics(renderer, 'both', 1.0, 500);
+          victoryReturnTimer = 4.2;
         },
         onStageExpired: () => {
           showAlertBanner('TIME UP! REGROUPING...', 3.0);
@@ -1247,15 +1415,31 @@ renderer.setAnimationLoop((now) => {
           activeCockpit.triggerDroidExcitement();
           sound.playDroidChirp();
           if (allSealed) {
-            showAlertBanner('HANGARS SEALED! HIT SHIELD GENS!', 3.8);
+            showAlertBanner('HANGARS SEALED! HIT BATTERY!', 3.8);
             flight.pulseHaptics(renderer, 'both', 0.9, 320);
           } else {
             showAlertBanner('HANGAR DOOR SEALED SHUT!', 2.6);
             flight.pulseHaptics(renderer, 'both', 0.75, 200);
           }
         },
-        onShieldGeneratorLocked: () => {
+        onCannonBatteryLocked: () => {
           showAlertBanner('SEAL HANGARS FIRST!', 2.2);
+          sound.playShieldHit(false);
+        },
+        onCannonBatteryDestroyed: () => {
+          addScore(400);
+          sound.playBrickExplosion(true, true);
+          sound.playShieldBreach();
+          activeCockpit.triggerDroidExcitement();
+          sound.playDroidChirp();
+          showAlertBanner('CANNON OFFLINE! HIT SHIELD GENS!', 3.8);
+          flight.pulseHaptics(renderer, 'both', 0.95, 340);
+        },
+        onShieldGeneratorLocked: () => {
+          showAlertBanner(
+            deathStarLevel.stage === 'hangars' ? 'SEAL HANGARS FIRST!' : 'BLOW UP CANNON BATTERY FIRST!',
+            2.2,
+          );
           sound.playShieldHit(false);
         },
         onShieldGeneratorDestroyed: (_gen, allDown) => {

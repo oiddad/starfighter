@@ -12,7 +12,7 @@ interface LaserBolt {
 }
 
 export interface HomingTargetRef {
-  kind: 'drone' | 'asteroid' | 'tie' | 'turret' | 'hangar-ctrl' | 'shield-gen' | 'exhaust-port';
+  kind: 'drone' | 'asteroid' | 'tie' | 'turret' | 'hangar-ctrl' | 'cannon-battery' | 'shield-gen' | 'exhaust-port';
   position: THREE.Vector3;
   isAlive: () => boolean;
 }
@@ -63,6 +63,8 @@ export interface CombatCallbacks {
   onEnemyTieDestroyed: (fighter: AiFighter) => void;
   onTurretDestroyed: (turret: DefenseTurret) => void;
   onHangarControllerDestroyed: (ctrl: HangarController, allSealed: boolean) => void;
+  onCannonBatteryLocked: () => void;
+  onCannonBatteryDestroyed: (pos: THREE.Vector3) => void;
   onShieldGeneratorLocked: () => void;
   onShieldGeneratorDestroyed: (gen: ShieldGenerator, allDown: boolean) => void;
   onExhaustPortDeflected: () => void;
@@ -373,12 +375,34 @@ export class WeaponsAndFx {
           }
         }
 
-        // Check Stage 2 Shield Generators!
+        // Check Stage 2 Giant Cannon Battery!
+        if (!hit && ctx.deathStar.cannonBattery && ctx.deathStar.cannonBattery.alive) {
+          const bat = ctx.deathStar.cannonBattery;
+          if (this.hitTestSphere(pos, bat.position, bat.radius + 2.5)) {
+            if (ctx.deathStar.stage === 'hangars') {
+              this.spawnBrickExplosion(pos, 12, 22, false, true);
+              callbacks.onCannonBatteryLocked();
+            } else {
+              const destroyed = ctx.deathStar.damageCannonBattery(1);
+              if (destroyed) {
+                this.spawnShockwave(bat.position, 44);
+                this.spawnBrickExplosion(bat.position, 96, 66, false, true, 1.55);
+                callbacks.onCannonBatteryDestroyed(bat.position);
+              } else {
+                this.spawnBrickExplosion(pos, 16, 26, false, true);
+                callbacks.onAsteroidHit(pos);
+              }
+            }
+            hit = true;
+          }
+        }
+
+        // Check Stage 3 Shield Generators!
         if (!hit) {
           for (const gen of ctx.deathStar.shieldGenerators) {
             if (!gen.alive) continue;
             if (this.hitTestSphere(pos, gen.position, gen.radius + 2.0)) {
-              if (ctx.deathStar.stage === 'hangars') {
+              if (ctx.deathStar.stage === 'hangars' || ctx.deathStar.stage === 'cannon-battery') {
                 this.spawnBrickExplosion(pos, 12, 22, false, true);
                 callbacks.onShieldGeneratorLocked();
               } else {
@@ -513,6 +537,19 @@ export class WeaponsAndFx {
             shouldDetonate = true;
             break;
           }
+        }
+      }
+
+      if (
+        !shouldDetonate &&
+        ctx.deathStar &&
+        ctx.deathStar.stage === 'cannon-battery' &&
+        ctx.deathStar.cannonBattery &&
+        ctx.deathStar.cannonBattery.alive
+      ) {
+        const bat = ctx.deathStar.cannonBattery;
+        if (this.hitTestSphere(torp.pos, bat.position, bat.radius + 5.0)) {
+          shouldDetonate = true;
         }
       }
 
@@ -697,10 +734,21 @@ export class WeaponsAndFx {
           }
         }
       }
+      if (ctx.deathStar.cannonBattery && ctx.deathStar.cannonBattery.alive) {
+        const bat = ctx.deathStar.cannonBattery;
+        if (this.hitTestSphere(blastPos, bat.position, blastRadius + bat.radius)) {
+          if (ctx.deathStar.stage === 'hangars') {
+            callbacks.onCannonBatteryLocked();
+          } else if (ctx.deathStar.damageCannonBattery(10)) {
+            kills++;
+            callbacks.onCannonBatteryDestroyed(bat.position);
+          }
+        }
+      }
       for (const gen of ctx.deathStar.shieldGenerators) {
         if (!gen.alive) continue;
         if (this.hitTestSphere(blastPos, gen.position, blastRadius + gen.radius)) {
-          if (ctx.deathStar.stage === 'hangars') {
+          if (ctx.deathStar.stage === 'hangars' || ctx.deathStar.stage === 'cannon-battery') {
             callbacks.onShieldGeneratorLocked();
           } else {
             const res = ctx.deathStar.damageShieldGenerator(gen, 10);

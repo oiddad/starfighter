@@ -115,6 +115,29 @@ export class AiSquadronManager {
     this.spawningEnabled = enabled;
   }
 
+  /**
+   * Immediately blows up every remaining Imperial enemy fighter & clears hostile laser bolts
+   * (triggered when the Death Star explodes!). Returns their positions for explosion FX.
+   */
+  public destroyAllEnemies(): THREE.Vector3[] {
+    this.spawningEnabled = false;
+    const destroyedPositions: THREE.Vector3[] = [];
+    for (const f of this.fighters) {
+      if (f.team === 'imperial' && f.alive) {
+        f.alive = false;
+        f.mesh.visible = false;
+        destroyedPositions.push(f.position.clone());
+      }
+    }
+    for (const b of this.bolts) {
+      if (b.team === 'imperial' && b.active) {
+        b.active = false;
+        b.mesh.visible = false;
+      }
+    }
+    return destroyedPositions;
+  }
+
   public onHangarLaunch: ((bay: HangarBay) => void) | null = null;
   private hangarBays: HangarBay[] = [];
   private nextHangarIdx = 0;

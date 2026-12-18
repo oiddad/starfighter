@@ -18,7 +18,169 @@ body {
 #viewport {
   position: fixed;
   inset: 0;
-  left: 300px;
+  left: 320px;
+}
+
+#viewport.pin-cursor {
+  cursor: crosshair;
+}
+
+#pin-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 5;
+}
+
+.pin-badge {
+  position: absolute;
+  transform: translate(-50%, -100%);
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: linear-gradient(135deg, #ff7e22, #e84b18);
+  color: #ffffff;
+  font-size: 0.72rem;
+  font-weight: 800;
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 2px solid #ffffff;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.48);
+  cursor: pointer;
+  white-space: nowrap;
+  max-width: 210px;
+  transition: transform 0.1s ease;
+}
+
+.pin-badge:hover {
+  transform: translate(-50%, -108%) scale(1.06);
+  z-index: 20;
+}
+
+.pin-badge.selected {
+  background: linear-gradient(135deg, #fde047, #f59e0b);
+  color: #0f172a;
+}
+
+.pin-badge-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 145px;
+  font-weight: 600;
+}
+
+#pin-mode-banner {
+  position: absolute;
+  top: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: linear-gradient(135deg, #fde047, #fb923c);
+  color: #0f172a;
+  font-size: 0.8rem;
+  font-weight: 800;
+  padding: 8px 18px;
+  border-radius: 999px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+  z-index: 15;
+  pointer-events: none;
+}
+
+#pin-mode-banner.hidden,
+#pin-editor.hidden {
+  display: none;
+}
+
+#pin-editor {
+  position: absolute;
+  top: 62px;
+  right: 18px;
+  width: 310px;
+  background: rgba(11, 16, 28, 0.97);
+  border: 2px solid #38e8ff;
+  border-radius: 14px;
+  padding: 14px;
+  box-shadow: 0 18px 42px rgba(0, 0, 0, 0.55);
+  z-index: 25;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.pin-editor-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 0.8rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: #fde047;
+}
+
+.icon-btn {
+  background: transparent;
+  border: none;
+  color: #94a3b8;
+  font-size: 1.2rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.icon-btn:hover {
+  color: #ffffff;
+}
+
+.pin-editor-meta {
+  font-size: 0.72rem;
+  font-family: ui-monospace, Consolas, monospace;
+  color: #7dd3fc;
+}
+
+.pin-tag-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.tag-chip {
+  padding: 4px 9px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: rgba(255, 255, 255, 0.06);
+  color: #cbd5e1;
+  font-size: 0.7rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.tag-chip.active {
+  border-color: #fde047;
+  background: rgba(253, 224, 71, 0.22);
+  color: #fef08a;
+}
+
+#pin-note-input {
+  width: 100%;
+  resize: vertical;
+  background: rgba(2, 6, 23, 0.75);
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  border-radius: 8px;
+  padding: 8px 10px;
+  color: #f8fafc;
+  font-family: inherit;
+  font-size: 0.8rem;
+  user-select: text;
+}
+
+#pin-note-input:focus {
+  outline: none;
+  border-color: #38e8ff;
+}
+
+.pin-editor-actions {
+  display: flex;
+  justify-content: flex-end;
 }
 
 #sidebar {
@@ -26,13 +188,13 @@ body {
   top: 0;
   left: 0;
   bottom: 0;
-  width: 300px;
+  width: 320px;
   background: rgba(11, 16, 28, 0.96);
   border-right: 1px solid rgba(110, 170, 255, 0.22);
-  padding: 16px;
+  padding: 15px;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 13px;
   overflow-y: auto;
   z-index: 10;
 }
@@ -47,13 +209,13 @@ body {
 }
 
 .sidebar-header h1 {
-  font-size: 1rem;
-  letter-spacing: 0.1em;
+  font-size: 0.98rem;
+  letter-spacing: 0.09em;
   color: #38e8ff;
 }
 
 .sub {
-  font-size: 0.72rem;
+  font-size: 0.71rem;
   color: #93a8cc;
   margin-top: 2px;
 }
@@ -71,15 +233,178 @@ body {
 
 .panel-section h2 {
   font-size: 0.7rem;
-  letter-spacing: 0.14em;
+  letter-spacing: 0.13em;
   color: #8ca8d4;
+  margin-bottom: 7px;
+}
+
+.section-title-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 7px;
+}
+
+.section-title-row h2 {
+  margin-bottom: 0;
+}
+
+.sync-badge {
+  font-size: 0.65rem;
+  color: #6ee7b7;
+  font-family: ui-monospace, Consolas, monospace;
+}
+
+.annotations-panel {
+  background: rgba(56, 232, 255, 0.06);
+  border: 1px solid rgba(56, 232, 255, 0.28);
+  border-radius: 12px;
+  padding: 10px;
+}
+
+.pin-toolbar {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
   margin-bottom: 8px;
+}
+
+.pin-mode-btn {
+  text-align: center !important;
+  border-color: rgba(253, 224, 71, 0.5) !important;
+}
+
+.pin-mode-btn.active {
+  background: linear-gradient(135deg, #fde047, #fb923c) !important;
+  color: #0f172a !important;
+  border-color: #fde047 !important;
+  font-weight: 800;
+}
+
+.copy-btn {
+  text-align: center !important;
+  border-color: rgba(56, 189, 248, 0.55) !important;
+  background: rgba(56, 189, 248, 0.15) !important;
+}
+
+.pin-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 185px;
+  overflow-y: auto;
+}
+
+.pin-empty {
+  font-size: 0.72rem;
+  color: #94a3b8;
+  line-height: 1.45;
+  padding: 4px 2px;
+}
+
+.pin-item {
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  border-radius: 8px;
+  padding: 7px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  cursor: pointer;
+}
+
+.pin-item:hover {
+  border-color: rgba(56, 232, 255, 0.6);
+}
+
+.pin-item.selected {
+  border-color: #fde047;
+  background: rgba(253, 224, 71, 0.1);
+}
+
+.pin-item-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+}
+
+.pin-item-title {
+  font-size: 0.72rem;
+  font-weight: 800;
+  color: #ff9c42;
+}
+
+.pin-item-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.pin-mini-btn {
+  background: transparent;
+  border: none;
+  color: #94a3b8;
+  font-size: 0.68rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.pin-mini-btn:hover {
+  color: #ffffff;
+}
+
+.pin-mini-btn.del:hover {
+  color: #f87171;
+}
+
+.pin-item-note {
+  font-size: 0.75rem;
+  color: #e2e8f0;
+  line-height: 1.35;
+  word-break: break-word;
+}
+
+.pin-item-coords {
+  font-size: 0.66rem;
+  font-family: ui-monospace, Consolas, monospace;
+  color: #7dd3fc;
+}
+
+.pin-footer-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-top: 8px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.small-toggle {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.72rem;
+  color: #cbd5e1;
+  cursor: pointer;
+}
+
+.text-danger-btn {
+  background: transparent;
+  border: none;
+  color: #fca5a5;
+  font-size: 0.71rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.text-danger-btn:hover {
+  color: #ef4444;
 }
 
 .btn-stack {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 5px;
 }
 
 .btn-row {
@@ -95,12 +420,12 @@ body {
 }
 
 .ui-btn {
-  padding: 8px 10px;
+  padding: 7px 10px;
   border-radius: 9px;
   border: 1px solid rgba(255, 255, 255, 0.16);
   background: rgba(255, 255, 255, 0.05);
   color: #e6f0ff;
-  font-size: 0.78rem;
+  font-size: 0.76rem;
   font-weight: 600;
   text-align: left;
   cursor: pointer;
@@ -119,15 +444,15 @@ body {
 
 .preset-btn {
   text-align: center;
-  font-size: 0.74rem;
-  padding: 7px 6px;
+  font-size: 0.73rem;
+  padding: 6px 6px;
 }
 
 .toggle-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 8px;
-  font-size: 0.78rem;
+  gap: 7px;
+  font-size: 0.75rem;
   color: #c8d8f2;
 }
 
@@ -142,12 +467,12 @@ body {
   background: rgba(0, 0, 0, 0.28);
   border: 1px solid rgba(255, 255, 255, 0.1);
   border-radius: 10px;
-  padding: 10px;
+  padding: 9px;
 }
 
 .specs-text {
-  font-size: 0.74rem;
-  line-height: 1.55;
+  font-size: 0.71rem;
+  line-height: 1.5;
   color: #bdd0ee;
   font-family: ui-monospace, Consolas, monospace;
   white-space: pre-line;
@@ -155,23 +480,23 @@ body {
 
 .controls-help {
   margin-top: auto;
-  font-size: 0.72rem;
+  font-size: 0.71rem;
   line-height: 1.5;
   color: #8ba2c8;
   border-top: 1px solid rgba(255, 255, 255, 0.08);
-  padding-top: 10px;
+  padding-top: 9px;
 }
 
 .controls-help strong {
-  color: #ffaa58;
+  color: #fde047;
 }
 
 #cam-readout {
   position: fixed;
   right: 16px;
   bottom: 14px;
-  background: rgba(10, 16, 28, 0.8);
-  border: 1px solid rgba(110, 170, 255, 0.25);
+  background: rgba(10, 16, 28, 0.85);
+  border: 1px solid rgba(110, 170, 255, 0.28);
   border-radius: 8px;
   padding: 6px 12px;
   font-family: ui-monospace, Consolas, monospace;
@@ -182,9 +507,9 @@ body {
 
 @media (max-width: 780px) {
   #sidebar {
-    width: 230px;
+    width: 250px;
   }
   #viewport {
-    left: 230px;
+    left: 250px;
   }
 }

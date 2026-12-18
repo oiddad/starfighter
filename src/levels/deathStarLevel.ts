@@ -59,7 +59,18 @@ export interface HangarController {
   beaconRing: THREE.Mesh;
 }
 
-export type DeathStarStage = 'hangars' | 'shields' | 'trench' | 'escaping' | 'destroyed';
+export interface CannonBattery {
+  id: string;
+  group: THREE.Group;
+  position: THREE.Vector3;
+  radius: number;
+  hp: number;
+  maxHp: number;
+  alive: boolean;
+  beaconRing: THREE.Mesh;
+}
+
+export type DeathStarStage = 'hangars' | 'cannon-battery' | 'shields' | 'trench' | 'escaping' | 'destroyed';
 
 export interface SurfaceCollisionResult {
   collided: boolean;
@@ -110,6 +121,7 @@ export class DeathStarLevel {
   public readonly shieldGenerators: ShieldGenerator[] = [];
   public readonly hangarBays: HangarBay[] = [];
   public readonly hangarControllers: HangarController[] = [];
+  public cannonBattery: CannonBattery | null = null;
 
   public exhaustPortAlive = true;
   public stage: DeathStarStage = 'hangars';
@@ -119,6 +131,7 @@ export class DeathStarLevel {
 
   // Stage time limits (seconds)
   public readonly stage0HangarsTimeLimit = 120;
+  public readonly stageCannonTimeLimit = 90;
   public readonly stage1TimeLimit = 120;
   public readonly stage2TimeLimit = 150;
 
@@ -134,6 +147,14 @@ export class DeathStarLevel {
   private victorySphereMesh!: THREE.Mesh;
   private victorySphereMat!: THREE.MeshBasicMaterial;
   private victoryFxTimer = 0;
+  private giantCannonPlasmaMat: THREE.MeshStandardMaterial | null = null;
+  private giantCannonMuzzleMat: THREE.MeshStandardMaterial | null = null;
+  private giantCannonTurretPivot: THREE.Group | null = null;
+  private giantCannonMuzzleLeft: THREE.Object3D | null = null;
+  private giantCannonMuzzleRight: THREE.Object3D | null = null;
+  private giantCannonBasePos = new THREE.Vector3();
+  private giantCannonOutward = new THREE.Vector3(0, 0, 1);
+  private giantCannonFireCooldown = 1.6;
 
   private matHullDark = createPlasticMaterial(0x4b5362, { roughness: 0.34, metalness: 0.14 });
   private matHullMid = createPlasticMaterial(0x6e788a, { roughness: 0.3, metalness: 0.12 });
@@ -150,6 +171,7 @@ export class DeathStarLevel {
     this.buildSphericalDeathStarWithEquatorialTrench();
     this.buildTrenchShieldBarrier();
     this.buildSuperlaserDish();
+    this.buildGiantCannon();
     this.buildShieldGenerators();
     this.buildImperialHangarBays();
     this.buildEquatorialTrenchDetails();
@@ -202,6 +224,23 @@ export class DeathStarLevel {
       ctrl.group.visible = true;
     }
 
+    if (this.cannonBattery) {
+      this.cannonBattery.alive = true;
+      this.cannonBattery.hp = this.cannonBattery.maxHp;
+      this.cannonBattery.group.visible = true;
+    }
+    this.giantCannonFireCooldown = 1.6;
+    if (this.giantCannonPlasmaMat) {
+      this.giantCannonPlasmaMat.color.setHex(0x38ff68);
+      this.giantCannonPlasmaMat.emissive.setHex(0x38ff68);
+      this.giantCannonPlasmaMat.emissiveIntensity = 1.9;
+    }
+    if (this.giantCannonMuzzleMat) {
+      this.giantCannonMuzzleMat.color.setHex(0x9effae);
+      this.giantCannonMuzzleMat.emissive.setHex(0x9effae);
+      this.giantCannonMuzzleMat.emissiveIntensity = 2.5;
+    }
+
     for (const g of this.shieldGenerators) {
       g.alive = true;
       g.hp = g.maxHp;
@@ -248,6 +287,9 @@ export class DeathStarLevel {
       if (isXWing && !sFoilsOpen) return `LOCK S-FOILS! HANGARS:${left} [${clk}]`;
       return `SEAL HANGARS: ${left}/2 [${clk}]`;
     }
+    if (this.stage === 'cannon-battery') {
+      return `CANNON BATTERY [${clk}]`;
+    }
     if (this.stage === 'shields') {
       const left = this.getRemainingGeneratorsCount();
       return `SHIELD GENS: ${left}/4 [${clk}]`;
@@ -271,12 +313,38 @@ export class DeathStarLevel {
 
       const allSealed = this.getRemainingHangarControllersCount() === 0;
       if (allSealed && this.stage === 'hangars') {
-        this.stage = 'shields';
-        this.stageTimeRemaining = this.stage1TimeLimit;
+        this.stage = 'cannon-battery';
+        this.stageTimeRemaining = this.stageCannonTimeLimit;
       }
       return { destroyed: true, allSealed };
     }
     return { destroyed: false, allSealed: false };
+  }
+
+  public damageCannonBattery(dmg: number): boolean {
+    if (this.stage !== 'cannon-battery' || !this.cannonBattery || !this.cannonBattery.alive) {
+      return false;
+    }
+    this.cannonBattery.hp -= dmg;
+    if (this.cannonBattery.hp <= 0) {
+      this.cannonBattery.alive = false;
+      this.cannonBattery.group.visible = false;
+      // Power down the Giant Cannon's glowing plasma rings & muzzle cores!
+      if (this.giantCannonPlasmaMat) {
+        this.giantCannonPlasmaMat.color.setHex(0x283238);
+        this.giantCannonPlasmaMat.emissive.setHex(0x000000);
+        this.giantCannonPlasmaMat.emissiveIntensity = 0;
+      }
+      if (this.giantCannonMuzzleMat) {
+        this.giantCannonMuzzleMat.color.setHex(0x1f252e);
+        this.giantCannonMuzzleMat.emissive.setHex(0x000000);
+        this.giantCannonMuzzleMat.emissiveIntensity = 0;
+      }
+      this.stage = 'shields';
+      this.stageTimeRemaining = this.stage1TimeLimit;
+      return true;
+    }
+    return false;
   }
 
   public damageShieldGenerator(gen: ShieldGenerator, dmg: number): { destroyed: boolean; allDown: boolean } {
@@ -334,8 +402,8 @@ export class DeathStarLevel {
     const absY = Math.abs(rel.y);
     const shipMargin = 4.5;
 
-    // 1. STAGE 1 & 2 TRENCH SHIELD BARRIER: seals the entire outer sphere smoothly until hangars & generators are cleared!
-    if (this.stage === 'hangars' || this.stage === 'shields') {
+    // 1. TRENCH SHIELD BARRIER: seals the entire outer sphere smoothly until hangars, cannon battery & generators are cleared!
+    if (this.stage === 'hangars' || this.stage === 'cannon-battery' || this.stage === 'shields') {
       const solidR = this.outerRadius + shipMargin;
       if (r < solidR) {
         const normal = rel.clone().normalize();
@@ -409,6 +477,11 @@ export class DeathStarLevel {
       ctrl.beaconRing.scale.setScalar(1 + Math.sin(t * 5.2) * 0.14);
     }
 
+    if (this.cannonBattery && this.cannonBattery.alive) {
+      this.cannonBattery.beaconRing.rotation.z += dt * 2.8;
+      this.cannonBattery.beaconRing.scale.setScalar(1 + Math.sin(t * 6.0) * 0.14);
+    }
+
     // Animate Hangar Bay magnetic containment field shimmer, launch flashes, AND sliding blast doors!
     for (const bay of this.hangarBays) {
       if (bay.sealed && bay.doorClosedProgress < 1) {
@@ -436,7 +509,13 @@ export class DeathStarLevel {
     }
 
     // 2. Tick Stage Countdown Timer (when player is actively flying!)
-    if (playerActive && (this.stage === 'hangars' || this.stage === 'shields' || this.stage === 'trench')) {
+    if (
+      playerActive &&
+      (this.stage === 'hangars' ||
+        this.stage === 'cannon-battery' ||
+        this.stage === 'shields' ||
+        this.stage === 'trench')
+    ) {
       this.stageTimeRemaining -= dt;
       if (this.stageTimeRemaining <= 0) {
         this.stageTimeRemaining = 0;
@@ -492,7 +571,12 @@ export class DeathStarLevel {
     }
 
     // 6. Swivel live brick turbolaser towers toward the player & fire green bolts!
-    if (this.stage === 'hangars' || this.stage === 'shields' || this.stage === 'trench') {
+    if (
+      this.stage === 'hangars' ||
+      this.stage === 'cannon-battery' ||
+      this.stage === 'shields' ||
+      this.stage === 'trench'
+    ) {
       for (const turret of this.turrets) {
         if (!turret.alive) continue;
         // Trench turrets wait until Stage 3 (once the trench shield drops!)
@@ -524,6 +608,51 @@ export class DeathStarLevel {
             });
           } else {
             turret.fireCooldown = 1.0;
+          }
+        }
+      }
+      // 7. Giant Heavy Turbolaser Cannon tracks & fires twin emerald blasts until its Battery is destroyed!
+      if (this.cannonBattery && this.cannonBattery.alive && this.giantCannonTurretPivot) {
+        const distToCannon = this.giantCannonBasePos.distanceTo(playerPos);
+        const toPlayer = new THREE.Vector3().subVectors(playerPos, this.giantCannonBasePos).normalize();
+        const inFrontHemisphere = this.giantCannonOutward.dot(toPlayer) > -0.05;
+
+        if (distToCannon < 1200 && inFrontHemisphere) {
+          this.giantCannonTurretPivot.lookAt(playerPos);
+        }
+
+        this.giantCannonFireCooldown -= dt;
+        // Charge-up glow pulse right before firing!
+        if (this.giantCannonPlasmaMat && this.giantCannonMuzzleMat) {
+          const charge = this.giantCannonFireCooldown < 0.75
+            ? 1 - Math.max(0, this.giantCannonFireCooldown) / 0.75
+            : 0;
+          this.giantCannonPlasmaMat.emissiveIntensity = 1.9 + charge * 2.8;
+          this.giantCannonMuzzleMat.emissiveIntensity = 2.5 + charge * 3.5;
+        }
+
+        if (playerActive && inFrontHemisphere && distToCannon < 1100 && distToCannon > 40 && this.giantCannonFireCooldown <= 0) {
+          this.giantCannonFireCooldown = Math.max(1.8, difficulty.turretFireInterval * 1.65);
+
+          const muzzles = [this.giantCannonMuzzleLeft, this.giantCannonMuzzleRight];
+          for (const muzzle of muzzles) {
+            if (!muzzle) continue;
+            const origin = new THREE.Vector3();
+            muzzle.getWorldPosition(origin);
+            const dir = new THREE.Vector3().subVectors(playerPos, origin).normalize();
+            const spread = difficulty.enemyAccuracySpread * 0.75;
+            dir.x += (Math.random() - 0.5) * spread;
+            dir.y += (Math.random() - 0.5) * spread;
+            dir.z += (Math.random() - 0.5) * spread;
+            dir.normalize();
+
+            callbacks.onTurretFire({
+              origin,
+              direction: dir,
+              color: 0x6bff4d,
+              damage: Math.round(difficulty.turretDamage * 1.45),
+              speed: 255,
+            });
           }
         }
       }
@@ -982,6 +1111,190 @@ export class DeathStarLevel {
     );
     emitterCore.position.z = 6;
     dishGroup.add(emitterCore);
+  }
+
+  /**
+   * Giant Heavy Turbolaser Cannon mounted on the upper-right Northern Hemisphere
+   * at (379.1, 483.4, -378.9) — imposing LEGO twin-barrel super-cannon, smaller
+   * than the colossal 420m Superlaser Dish but dwarfing standard surface turrets!
+   */
+  private buildGiantCannon(): void {
+    const pos = new THREE.Vector3(379.1, 483.4, -378.9);
+    const outward = new THREE.Vector3().subVectors(pos, this.center).normalize();
+    this.giantCannonBasePos.copy(pos);
+    this.giantCannonOutward.copy(outward);
+
+    const baseGroup = new THREE.Group();
+    baseGroup.position.copy(pos);
+    // Align local +Z along the outward surface normal (flush against the Death Star hull)
+    baseGroup.lookAt(pos.clone().add(outward));
+    this.stationGroup.add(baseGroup);
+
+    const matBarrel = createPlasticMaterial(0x8894a8, { roughness: 0.24, metalness: 0.22 });
+    const matDarkTrim = createPlasticMaterial(0x232936, { roughness: 0.28, metalness: 0.2 });
+    const matPlasmaRing = createTranslucentGlowMaterial(0x38ff68, 1.9);
+    const matMuzzleCore = createTranslucentGlowMaterial(0x9effae, 2.5);
+    const matBeacon = createTranslucentGlowMaterial(0xff4238, 1.8);
+    this.giantCannonPlasmaMat = matPlasmaRing;
+    this.giantCannonMuzzleMat = matMuzzleCore;
+
+    // 1. Wide stepped armored circular foundation embedded into the sphere curvature
+    const skirt = new THREE.Mesh(
+      new THREE.CylinderGeometry(58, 68, 22, 16),
+      this.matHullDark,
+    );
+    skirt.rotation.x = Math.PI * 0.5;
+    skirt.position.z = -4;
+    baseGroup.add(skirt);
+
+    const ringCollar = new THREE.Mesh(
+      new THREE.TorusGeometry(54, 6, 10, 24),
+      this.matHullLight,
+    );
+    ringCollar.position.z = 8;
+    baseGroup.add(ringCollar);
+
+    // 2. Massive LEGO stepped armored gun-turret housing (swivels to track the player!)
+    const turretPivot = new THREE.Group();
+    turretPivot.position.z = 22;
+    baseGroup.add(turretPivot);
+    this.giantCannonTurretPivot = turretPivot;
+
+    // Lower armored block & sloped upper cap
+    addBrick(turretPivot, null, 0, 0, 6, 72, 62, 34, this.matTurretHead);
+    addBrick(turretPivot, null, 0, 0, 26, 56, 48, 18, this.matHullMid);
+    // Side cheek armor plates & rear cooling fins
+    for (const side of [-1, 1]) {
+      addBrick(turretPivot, null, side * 42, 0, 12, 14, 52, 28, this.matHullLight);
+      addBrick(turretPivot, null, side * 24, -34, 10, 12, 14, 24, matDarkTrim);
+      // Glowing red status beacon studs on outer shoulders
+      const b = new THREE.Mesh(new THREE.SphereGeometry(4.2, 10, 10), matBeacon);
+      b.position.set(side * 42, 28, 20);
+      turretPivot.add(b);
+    }
+
+    // 3. Elevated Giant Twin Cannon Barrels (aimed along local +Z so lookAt(playerPos) points straight at you!)
+    const barrelPivot = new THREE.Group();
+    barrelPivot.position.set(0, 6, 26);
+    turretPivot.add(barrelPivot);
+
+    for (const side of [-1, 1]) {
+      const bx = side * 17;
+
+      // Heavy breech jacket
+      addBrick(barrelPivot, null, bx, 0, 16, 18, 18, 34, matDarkTrim);
+
+      // Primary thick stepped barrel
+      const lowerBarrel = new THREE.Mesh(
+        new THREE.CylinderGeometry(7.8, 9.4, 54, 12),
+        matBarrel,
+      );
+      lowerBarrel.rotation.x = Math.PI * 0.5;
+      lowerBarrel.position.set(bx, 0, 56);
+      barrelPivot.add(lowerBarrel);
+
+      // Upper tapered barrel
+      const upperBarrel = new THREE.Mesh(
+        new THREE.CylinderGeometry(5.6, 7.2, 46, 12),
+        this.matHullLight,
+      );
+      upperBarrel.rotation.x = Math.PI * 0.5;
+      upperBarrel.position.set(bx, 0, 102);
+      barrelPivot.add(upperBarrel);
+
+      // Glowing emerald plasma accelerator rings along the barrel
+      for (const rz of [42, 74, 100]) {
+        const pRing = new THREE.Mesh(new THREE.TorusGeometry(rz === 100 ? 6.8 : 8.6, 1.4, 8, 18), matPlasmaRing);
+        pRing.position.set(bx, 0, rz);
+        barrelPivot.add(pRing);
+      }
+
+      // Flared muzzle collar + glowing energy emitter core
+      const muzzleCollar = new THREE.Mesh(
+        new THREE.CylinderGeometry(8.5, 6.2, 12, 12),
+        matDarkTrim,
+      );
+      muzzleCollar.rotation.x = Math.PI * 0.5;
+      muzzleCollar.position.set(bx, 0, 126);
+      barrelPivot.add(muzzleCollar);
+
+      const muzzleCore = new THREE.Mesh(new THREE.CircleGeometry(5.8, 14), matMuzzleCore);
+      muzzleCore.position.set(bx, 0, 132.4);
+      barrelPivot.add(muzzleCore);
+
+      const muzzleAnchor = new THREE.Object3D();
+      muzzleAnchor.position.set(bx, 0, 136);
+      barrelPivot.add(muzzleAnchor);
+      if (side === -1) this.giantCannonMuzzleLeft = muzzleAnchor;
+      else this.giantCannonMuzzleRight = muzzleAnchor;
+    }
+
+    // Center cross-brace linking the twin giant barrels together
+    addBrick(barrelPivot, null, 0, 0, 56, 26, 8, 12, this.matHullDark);
+    addBrick(barrelPivot, null, 0, 0, 96, 24, 6, 8, this.matHullLight);
+
+    // 4. Giant Cannon Charger / Battery Pack perched right BEHIND the cannon base!
+    //    Connected with thick glowing power conduits — destroy it in Stage 2 (after sealing hangars!)
+    const batteryAnchorPos = pos.clone();
+    // Place it slightly behind & above the turret housing along the hull tangent
+    const tangentUp = new THREE.Vector3(0, 1, 0).applyQuaternion(baseGroup.quaternion).normalize();
+    const backOffset = tangentUp.clone().multiplyScalar(86);
+    const rawBatteryPos = batteryAnchorPos.add(backOffset);
+    // Project cleanly back onto the Death Star sphere surface (r = outerRadius - 2)
+    const batteryNormal = new THREE.Vector3().subVectors(rawBatteryPos, this.center).normalize();
+    const batterySurfacePos = this.center.clone().addScaledVector(batteryNormal, this.outerRadius - 2);
+
+    const batGroup = new THREE.Group();
+    batGroup.position.copy(batterySurfacePos);
+    batGroup.lookAt(batterySurfacePos.clone().add(batteryNormal));
+    this.stationGroup.add(batGroup);
+
+    // Armored LEGO battery cradle + 3 glowing green-yellow plasma capacitor cells!
+    addBrick(batGroup, null, 0, 0, 10, 56, 36, 22, this.matHullDark);
+    addBrick(batGroup, null, 0, 0, 22, 48, 28, 8, this.matHullLight);
+
+    const matCellGlow = createTranslucentGlowMaterial(0xa6ff2b, 2.4);
+    for (const cx of [-15, 0, 15]) {
+      const cell = new THREE.Mesh(new THREE.CylinderGeometry(6.2, 6.2, 26, 12), matCellGlow);
+      cell.position.set(cx, 0, 32);
+      batGroup.add(cell);
+
+      // Dark metallic battery terminal caps
+      const capTop = new THREE.Mesh(new THREE.CylinderGeometry(6.8, 6.8, 4, 12), matDarkTrim);
+      capTop.position.set(cx, 13, 32);
+      const capBot = capTop.clone();
+      capBot.position.y = -13;
+      batGroup.add(capTop, capBot);
+    }
+
+    // Thick glowing power cable conduits visibly feeding forward from battery into the giant cannon!
+    for (const sx of [-16, 16]) {
+      addBrick(baseGroup, null, sx, 44, 18, 6, 48, 6, matDarkTrim);
+      addBrick(baseGroup, null, sx, 44, 22, 3.2, 44, 2.4, matPlasmaRing);
+    }
+
+    // Pulsing beacon ring around the battery cells so it's easy to spot!
+    const beaconRing = new THREE.Mesh(
+      new THREE.TorusGeometry(28, 1.8, 8, 28),
+      createTranslucentGlowMaterial(0xd4ff38, 2.2),
+    );
+    beaconRing.position.set(0, 0, 34);
+    batGroup.add(beaconRing);
+
+    batGroup.updateMatrixWorld(true);
+    const batteryWorldPos = new THREE.Vector3(0, 0, 32);
+    batGroup.localToWorld(batteryWorldPos);
+
+    this.cannonBattery = {
+      id: 'giant-cannon-battery',
+      group: batGroup,
+      position: batteryWorldPos,
+      radius: 26,
+      hp: 5, // 5 laser hits OR 1 Proton Torpedo!
+      maxHp: 5,
+      alive: true,
+      beaconRing,
+    };
   }
 
   /**

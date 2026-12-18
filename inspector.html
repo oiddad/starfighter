@@ -15,7 +15,36 @@
     </script>
   </head>
   <body>
-    <div id="viewport"></div>
+    <div id="viewport">
+      <div id="pin-overlay"></div>
+      <div id="pin-mode-banner" class="hidden">
+        PIN MODE ACTIVE &mdash; Click anywhere on the 3D model to drop a feedback pin (or press Esc)
+      </div>
+
+      <!-- Floating Note Editor Modal when creating/editing a pin -->
+      <div id="pin-editor" class="hidden">
+        <div class="pin-editor-header">
+          <span id="pin-editor-title">NEW FEEDBACK PIN #1</span>
+          <button id="btn-pin-cancel" class="icon-btn" title="Cancel">&times;</button>
+        </div>
+        <div id="pin-editor-meta" class="pin-editor-meta">Death Star &bull; (0.0, 0.0, 0.0)</div>
+        <div class="pin-tag-row" id="pin-tag-row">
+          <button class="tag-chip active" data-tag="Change">Change</button>
+          <button class="tag-chip" data-tag="Add">Add</button>
+          <button class="tag-chip" data-tag="Move">Move</button>
+          <button class="tag-chip" data-tag="Color">Color</button>
+          <button class="tag-chip" data-tag="Fix">Fix</button>
+        </div>
+        <textarea
+          id="pin-note-input"
+          rows="3"
+          placeholder="Describe what you'd like changed here (e.g. 'Make this hangar wider' or 'Add a turret here')..."
+        ></textarea>
+        <div class="pin-editor-actions">
+          <button id="btn-pin-save" class="ui-btn active">Save Pin</button>
+        </div>
+      </div>
+    </div>
 
     <aside id="sidebar">
       <div class="sidebar-header">
@@ -41,6 +70,24 @@
         <div id="model-options" class="btn-row"></div>
       </section>
 
+      <section class="panel-section annotations-panel">
+        <div class="section-title-row">
+          <h2>FEEDBACK PINS (<span id="pin-count">0</span>)</h2>
+          <span id="pin-sync-status" class="sync-badge">auto-saved</span>
+        </div>
+        <div class="pin-toolbar">
+          <button id="btn-pin-mode" class="ui-btn pin-mode-btn">+ Drop Pin (P)</button>
+          <button id="btn-copy-pins" class="ui-btn copy-btn" title="Copy formatted feedback to paste in chat">
+            Copy for AI
+          </button>
+        </div>
+        <div id="pin-list" class="pin-list"></div>
+        <div class="pin-footer-row">
+          <label class="small-toggle"><input type="checkbox" id="chk-show-pins" checked /> Show 3D Pins</label>
+          <button id="btn-clear-pins" class="text-danger-btn">Clear All</button>
+        </div>
+      </section>
+
       <section class="panel-section">
         <h2>VIEWPORT TOOLS</h2>
         <div class="toggle-grid">
@@ -57,11 +104,10 @@
       </section>
 
       <div class="controls-help">
-        <strong>Mouse Controls:</strong><br />
-        Left-Drag: Orbit 360&deg;<br />
-        Right-Drag / Shift+Drag: Pan<br />
-        Scroll Wheel: Zoom In/Out<br />
-        WASD / Q / E: Free-Move Focus
+        <strong>Controls:</strong><br />
+        Left-Drag: Orbit &bull; Right/Shift-Drag: Pan<br />
+        Scroll: Zoom &bull; WASD/Q/E: Move Focus<br />
+        <strong>P</strong> or <strong>Alt+Click</strong>: Drop Feedback Pin
       </div>
     </aside>
 

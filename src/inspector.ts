@@ -23,6 +23,25 @@ interface CameraPreset {
   distance: number;
 }
 
+interface FeedbackPin {
+  id: string;
+  number: number;
+  sceneId: InspectorSceneId;
+  locationLabel: string;
+  tag: string;
+  note: string;
+  position: [number, number, number];
+  normal: [number, number, number];
+  camera: {
+    target: [number, number, number];
+    yaw: number;
+    pitch: number;
+    distance: number;
+  };
+}
+
+const STORAGE_KEY = 'starfighter-vr-inspector-pins-v1';
+
 interface SceneEntry {
   id: InspectorSceneId;
   label: string;
@@ -42,8 +61,9 @@ const SCENES: SceneEntry[] = [
     gridY: -1160,
     specs: [
       'Stage 1 (2:00): Blow Up 2 Hangar Controllers',
-      'Stage 2 (2:00): Destroy 4 Shield Generators',
-      'Stage 3 (2:30): 180° Trench -> Exhaust Port',
+      'Stage 2 (1:30): Destroy Giant Cannon Battery',
+      'Stage 3 (2:00): Destroy 4 Shield Generators',
+      'Stage 4 (2:30): 180° Trench -> Exhaust Port',
       'Death Star: 2.3km dia (r=1,150m)',
       'Trench Size: 76m tall x 76m deep (180° / ~3.5km)',
       'Turrets: 28 Tall Towers (18 Surf + 10 Trench)',
@@ -56,6 +76,7 @@ const SCENES: SceneEntry[] = [
       { label: 'Top-Down 180°', target: [180, 0, -1350], yaw: 0, pitch: 1.52, distance: 3800 },
       { label: 'Shield Generators', target: [0, 40, -240], yaw: 0.25, pitch: 0.16, distance: 780 },
       { label: 'Docking Bay 327', target: [188, 124, -224], yaw: 0.22, pitch: 0.12, distance: 155 },
+      { label: 'Giant Cannon', target: [379, 483, -379], yaw: 0.45, pitch: 0.25, distance: 260 },
       { label: 'Trench Mouth', target: [40, 0, -200], yaw: 0.42, pitch: 0.12, distance: 210 },
       { label: 'Exhaust Port (180°)', target: [0, 0, -2450], yaw: Math.PI - 0.35, pitch: 0.16, distance: 175 },
     ],
@@ -160,6 +181,23 @@ const SCENES: SceneEntry[] = [
 
 // --- DOM ---
 const viewportEl = document.getElementById('viewport')!;
+const pinOverlayEl = document.getElementById('pin-overlay')!;
+const pinModeBannerEl = document.getElementById('pin-mode-banner')!;
+const pinEditorEl = document.getElementById('pin-editor')!;
+const pinEditorTitleEl = document.getElementById('pin-editor-title')!;
+const pinEditorMetaEl = document.getElementById('pin-editor-meta')!;
+const pinTagRowEl = document.getElementById('pin-tag-row')!;
+const pinNoteInput = document.getElementById('pin-note-input') as HTMLTextAreaElement;
+const btnPinSave = document.getElementById('btn-pin-save') as HTMLButtonElement;
+const btnPinCancel = document.getElementById('btn-pin-cancel') as HTMLButtonElement;
+const btnPinMode = document.getElementById('btn-pin-mode') as HTMLButtonElement;
+const btnCopyPins = document.getElementById('btn-copy-pins') as HTMLButtonElement;
+const btnClearPins = document.getElementById('btn-clear-pins') as HTMLButtonElement;
+const pinListEl = document.getElementById('pin-list')!;
+const pinCountEl = document.getElementById('pin-count')!;
+const pinSyncStatusEl = document.getElementById('pin-sync-status')!;
+const chkShowPins = document.getElementById('chk-show-pins') as HTMLInputElement;
+
 const sceneListEl = document.getElementById('scene-list')!;
 const cameraPresetsEl = document.getElementById('camera-presets')!;
 const modelOptionsSecEl = document.getElementById('model-options-section')!;
@@ -193,16 +231,448 @@ const sHemi = new THREE.HemisphereLight(0xaac8ff, 0x262c3d, 0.9);
 studioLights.add(sKey, sFill, sHemi);
 scene.add(studioLights);
 
-// Container for active content, grid, and spatial guides
+// Container for active content, grid, spatial guides, and 3D feedback pins
 const contentRoot = new THREE.Group();
 const guidesRoot = new THREE.Group();
-scene.add(contentRoot, guidesRoot);
+const pins3DRoot = new THREE.Group();
+scene.add(contentRoot, guidesRoot, pins3DRoot);
 
 let currentGrid: THREE.GridHelper | null = null;
 let activeSceneId: InspectorSceneId = 'death-star';
+let activeDeathStarRef: DeathStarLevel | null = null;
 let activeXWingRef: XWingCockpit | null = null;
 let activeShipCockpitRef: XWingCockpit | TieFighterCockpit | AWingCockpit | null = null;
 let activeShipType: ShipId | null = null;
+
+// --- Feedback Annotation State ---
+let pins: FeedbackPin[] = [];
+let pinModeActive = false;
+let selectedPinId: string | null = null;
+let editingPinId: string | null = null;
+let draftPin: Omit<FeedbackPin, 'id' | 'number' | 'note' | 'tag'> | null = null;
+let activeTag = 'Change';
+
+const pinBadgeElements = new Map<string, HTMLButtonElement>();
+const raycaster = new THREE.Raycaster();
+const pointerNDC = new THREE.Vector2();
+const tmpProj = new THREE.Vector3();
+
+function getPinScale(sceneId: InspectorSceneId): number {
+  if (sceneId === 'death-star') return 36;
+  if (sceneId === 'asteroids') return 14;
+  if (sceneId === 'ai-lineup') return 2.2;
+  return 0.28;
+}
+
+function getPinMaxFocusDist(sceneId: InspectorSceneId): number {
+  if (sceneId === 'death-star') return 320;
+  if (sceneId === 'asteroids') return 160;
+  if (sceneId === 'ai-lineup') return 20;
+  return 3.5;
+}
+
+function getLocationLabel(pt: THREE.Vector3, sceneId: InspectorSceneId): string {
+  if (sceneId === 'death-star' && activeDeathStarRef) {
+    const ds = activeDeathStarRef;
+    if (pt.distanceTo(ds.exhaustPortPos) < 110) return 'Exhaust Port';
+    for (const bay of ds.hangarBays) {
+      if (pt.distanceTo(bay.spawnPos) < 110) {
+        return bay.id === 'docking-bay-327'
+          ? 'Docking Bay 327'
+          : bay.id === 'launch-bay-west'
+            ? 'Launch Bay West'
+            : 'Trench Hangar Bay';
+      }
+    }
+    for (const ctrl of ds.hangarControllers) {
+      if (pt.distanceTo(ctrl.position) < 60) return 'Hangar Controller';
+    }
+    if (ds.cannonBattery && pt.distanceTo(ds.cannonBattery.position) < 65) return 'Cannon Battery';
+    for (const gen of ds.shieldGenerators) {
+      if (pt.distanceTo(gen.position) < 65) return 'Shield Generator';
+    }
+    for (const t of ds.turrets) {
+      if (pt.distanceTo(t.position) < 35) return t.inTrench ? 'Trench Turret' : 'Surface Turret';
+    }
+    const rel = pt.clone().sub(ds.center);
+    if (Math.abs(rel.y) < ds.trenchHalfHeight + 14) return 'Equatorial Trench';
+    return rel.y >= 0 ? 'Northern Hemisphere' : 'Southern Hemisphere';
+  }
+  if (sceneId === 'asteroids') return 'Asteroid Field';
+  if (sceneId === 'ship-xwing') return 'T-70 X-Wing';
+  if (sceneId === 'ship-tie') return 'TIE Fighter';
+  if (sceneId === 'ship-awing') return 'RZ-1 A-Wing';
+  return 'AI Squadron Lineup';
+}
+
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function renumberPins(): void {
+  pins.forEach((p, idx) => {
+    p.number = idx + 1;
+  });
+}
+
+async function savePinsToStorage(): Promise<void> {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(pins));
+  } catch {
+    // ignore storage quota errors
+  }
+  try {
+    pinSyncStatusEl.textContent = 'saving...';
+    const res = await fetch('/api/annotations', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(pins),
+    });
+    pinSyncStatusEl.textContent = res.ok ? 'saved to annotations.json' : 'saved locally';
+  } catch {
+    pinSyncStatusEl.textContent = 'saved locally';
+  }
+}
+
+async function loadPinsFromStorage(): Promise<void> {
+  try {
+    const res = await fetch('/api/annotations');
+    if (res.ok) {
+      const serverPins = (await res.json()) as FeedbackPin[];
+      if (Array.isArray(serverPins) && serverPins.length > 0) {
+        pins = serverPins;
+        renumberPins();
+        rebuildPinsUIAnd3D();
+        pinSyncStatusEl.textContent = 'loaded annotations.json';
+        return;
+      }
+    }
+  } catch {
+    // fallback to localStorage
+  }
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as FeedbackPin[];
+      if (Array.isArray(parsed)) {
+        pins = parsed;
+        renumberPins();
+      }
+    }
+  } catch {
+    pins = [];
+  }
+  rebuildPinsUIAnd3D();
+}
+
+function setPinMode(active: boolean): void {
+  pinModeActive = active;
+  btnPinMode.classList.toggle('active', active);
+  btnPinMode.textContent = active ? 'Pin Mode: ON (Esc)' : '+ Drop Pin (P)';
+  pinModeBannerEl.classList.toggle('hidden', !active);
+  viewportEl.classList.toggle('pin-cursor', active);
+}
+
+function openPinEditor(
+  title: string,
+  meta: string,
+  initialTag: string,
+  initialNote: string,
+): void {
+  pinEditorTitleEl.textContent = title;
+  pinEditorMetaEl.textContent = meta;
+  activeTag = initialTag;
+  pinTagRowEl.querySelectorAll('.tag-chip').forEach((el) => {
+    el.classList.toggle('active', el.getAttribute('data-tag') === activeTag);
+  });
+  pinNoteInput.value = initialNote;
+  pinEditorEl.classList.remove('hidden');
+  setTimeout(() => pinNoteInput.focus(), 20);
+}
+
+function closePinEditor(): void {
+  pinEditorEl.classList.add('hidden');
+  draftPin = null;
+  editingPinId = null;
+}
+
+function buildPinMarker3D(pin: FeedbackPin): THREE.Group {
+  const g = new THREE.Group();
+  const scale = getPinScale(pin.sceneId);
+  const isSelected = pin.id === selectedPinId;
+  const headColor = isSelected ? 0xfde047 : 0xff7e22;
+
+  const stem = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.06 * scale, 0.03 * scale, 0.9 * scale, 8),
+    new THREE.MeshBasicMaterial({ color: 0xffffff }),
+  );
+  stem.position.y = 0.45 * scale;
+
+  const head = new THREE.Mesh(
+    new THREE.SphereGeometry(0.24 * scale, 12, 10),
+    new THREE.MeshBasicMaterial({ color: headColor }),
+  );
+  head.position.y = 0.95 * scale;
+
+  const ring = new THREE.Mesh(
+    new THREE.RingGeometry(0.18 * scale, 0.3 * scale, 16),
+    new THREE.MeshBasicMaterial({ color: headColor, side: THREE.DoubleSide }),
+  );
+  ring.rotation.x = -Math.PI / 2;
+  ring.position.y = 0.03 * scale;
+
+  g.add(stem, head, ring);
+  g.position.set(pin.position[0], pin.position[1], pin.position[2]);
+
+  const n = new THREE.Vector3(pin.normal[0], pin.normal[1], pin.normal[2]).normalize();
+  if (n.lengthSq() > 0.1) {
+    const blended = n.clone().lerp(new THREE.Vector3(0, 1, 0), 0.3).normalize();
+    g.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), blended);
+  }
+
+  return g;
+}
+
+function focusOnPin(pin: FeedbackPin): void {
+  selectedPinId = pin.id;
+  if (activeSceneId !== pin.sceneId) {
+    loadScene(pin.sceneId);
+  }
+  applyPreset(
+    {
+      label: `Pin #${pin.number}`,
+      target: pin.camera.target,
+      yaw: pin.camera.yaw,
+      pitch: pin.camera.pitch,
+      distance: pin.camera.distance,
+    },
+    false,
+  );
+  rebuildPinsUIAnd3D();
+}
+
+function rebuildPinsUIAnd3D(): void {
+  pinCountEl.textContent = String(pins.length);
+
+  // 1. Rebuild 3D markers & 2D projected overlay badges for the active scene
+  pins3DRoot.clear();
+  pinOverlayEl.innerHTML = '';
+  pinBadgeElements.clear();
+
+  const showPins = chkShowPins.checked;
+  pins3DRoot.visible = showPins;
+  pinOverlayEl.style.display = showPins ? 'block' : 'none';
+
+  for (const pin of pins) {
+    if (pin.sceneId !== activeSceneId) continue;
+    pins3DRoot.add(buildPinMarker3D(pin));
+
+    const badge = document.createElement('button');
+    badge.className = `pin-badge${pin.id === selectedPinId ? ' selected' : ''}`;
+    badge.title = `#${pin.number} [${pin.tag}] ${pin.locationLabel}: ${pin.note}`;
+    const shortNote = pin.note.length > 22 ? `${pin.note.slice(0, 22)}...` : pin.note;
+    badge.innerHTML = `<span>#${pin.number}</span><span class="pin-badge-text">${escapeHtml(shortNote)}</span>`;
+    badge.addEventListener('click', (e) => {
+      e.stopPropagation();
+      focusOnPin(pin);
+    });
+    pinOverlayEl.appendChild(badge);
+    pinBadgeElements.set(pin.id, badge);
+  }
+
+  // 2. Rebuild Sidebar Pin List (shows ALL pins across all scenes/models!)
+  pinListEl.innerHTML = '';
+  if (pins.length === 0) {
+    pinListEl.innerHTML =
+      '<div class="pin-empty">No pins yet! Click <strong>+ Drop Pin</strong> (or <strong>Alt+Click</strong>) anywhere on the Death Star or ship models to leave feedback.</div>';
+    return;
+  }
+
+  for (const pin of pins) {
+    const item = document.createElement('div');
+    item.className = `pin-item${pin.id === selectedPinId ? ' selected' : ''}`;
+    const [x, y, z] = pin.position;
+    item.innerHTML = `
+      <div class="pin-item-top">
+        <span class="pin-item-title">#${pin.number} [${escapeHtml(pin.tag)}] ${escapeHtml(pin.locationLabel)}</span>
+        <div class="pin-item-actions">
+          <button class="pin-mini-btn edit">Edit</button>
+          <button class="pin-mini-btn del">Del</button>
+        </div>
+      </div>
+      <div class="pin-item-note">${escapeHtml(pin.note)}</div>
+      <div class="pin-item-coords">(${x.toFixed(1)}, ${y.toFixed(1)}, ${z.toFixed(1)}) &bull; ${pin.sceneId}</div>
+    `;
+
+    item.addEventListener('click', () => focusOnPin(pin));
+    item.querySelector('.edit')!.addEventListener('click', (e) => {
+      e.stopPropagation();
+      editingPinId = pin.id;
+      draftPin = null;
+      openPinEditor(
+        `EDIT PIN #${pin.number}`,
+        `${pin.locationLabel} • (${x.toFixed(1)}, ${y.toFixed(1)}, ${z.toFixed(1)})`,
+        pin.tag,
+        pin.note,
+      );
+    });
+    item.querySelector('.del')!.addEventListener('click', (e) => {
+      e.stopPropagation();
+      pins = pins.filter((p) => p.id !== pin.id);
+      if (selectedPinId === pin.id) selectedPinId = null;
+      renumberPins();
+      rebuildPinsUIAnd3D();
+      void savePinsToStorage();
+    });
+
+    pinListEl.appendChild(item);
+  }
+}
+
+function formatPinsForAI(): string {
+  if (pins.length === 0) {
+    return 'No 3D inspector feedback pins have been placed yet.';
+  }
+  const lines: string[] = ['### 3D Inspector Feedback — Brick Starfighter VR', ''];
+  for (const pin of pins) {
+    const [x, y, z] = pin.position;
+    lines.push(
+      `${pin.number}. **[${pin.tag}] ${pin.locationLabel}** — coords \`(x: ${x.toFixed(1)}, y: ${y.toFixed(1)}, z: ${z.toFixed(1)})\` (view: \`${pin.sceneId}\`)`,
+    );
+    lines.push(`   - ${pin.note}`);
+  }
+  return lines.join('\n');
+}
+
+function tryDropPinAtClientPos(clientX: number, clientY: number): void {
+  const rect = renderer.domElement.getBoundingClientRect();
+  pointerNDC.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+  pointerNDC.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+
+  raycaster.setFromCamera(pointerNDC, camera);
+  const hits = raycaster.intersectObjects(contentRoot.children, true);
+
+  let hit: THREE.Intersection | null = null;
+  for (const h of hits) {
+    let visible = true;
+    let cur: THREE.Object3D | null = h.object;
+    while (cur) {
+      if (!cur.visible) {
+        visible = false;
+        break;
+      }
+      cur = cur.parent;
+    }
+    if (visible) {
+      hit = h;
+      break;
+    }
+  }
+
+  if (!hit) return;
+
+  const pt = hit.point;
+  const worldNormal = new THREE.Vector3(0, 1, 0);
+  if (hit.face) {
+    worldNormal.copy(hit.face.normal).transformDirection(hit.object.matrixWorld).normalize();
+  }
+
+  const locationLabel = getLocationLabel(pt, activeSceneId);
+  const maxDist = getPinMaxFocusDist(activeSceneId);
+
+  draftPin = {
+    sceneId: activeSceneId,
+    locationLabel,
+    position: [Number(pt.x.toFixed(1)), Number(pt.y.toFixed(1)), Number(pt.z.toFixed(1))],
+    normal: [Number(worldNormal.x.toFixed(2)), Number(worldNormal.y.toFixed(2)), Number(worldNormal.z.toFixed(2))],
+    camera: {
+      target: [Number(pt.x.toFixed(1)), Number(pt.y.toFixed(1)), Number(pt.z.toFixed(1))],
+      yaw: Number(orbit.yaw.toFixed(3)),
+      pitch: Number(orbit.pitch.toFixed(3)),
+      distance: Number(Math.min(orbit.distance, maxDist).toFixed(1)),
+    },
+  };
+  editingPinId = null;
+
+  openPinEditor(
+    `NEW FEEDBACK PIN #${pins.length + 1}`,
+    `${locationLabel} • (${pt.x.toFixed(1)}, ${pt.y.toFixed(1)}, ${pt.z.toFixed(1)})`,
+    activeTag,
+    '',
+  );
+}
+
+function commitPinEditor(): void {
+  const note = pinNoteInput.value.trim();
+  if (!note) {
+    pinNoteInput.focus();
+    return;
+  }
+
+  if (editingPinId) {
+    const existing = pins.find((p) => p.id === editingPinId);
+    if (existing) {
+      existing.note = note;
+      existing.tag = activeTag;
+      selectedPinId = existing.id;
+    }
+  } else if (draftPin) {
+    const newPin: FeedbackPin = {
+      ...draftPin,
+      id: `pin-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      number: pins.length + 1,
+      tag: activeTag,
+      note,
+    };
+    pins.push(newPin);
+    selectedPinId = newPin.id;
+  }
+
+  renumberPins();
+  closePinEditor();
+  setPinMode(false);
+  rebuildPinsUIAnd3D();
+  void savePinsToStorage();
+}
+
+function updateProjectedPinBadges(): void {
+  if (!chkShowPins.checked) return;
+  const w = viewportEl.clientWidth || window.innerWidth;
+  const h = viewportEl.clientHeight || window.innerHeight;
+  const scale = getPinScale(activeSceneId);
+
+  for (const pin of pins) {
+    if (pin.sceneId !== activeSceneId) continue;
+    const badge = pinBadgeElements.get(pin.id);
+    if (!badge) continue;
+
+    const n = new THREE.Vector3(pin.normal[0], pin.normal[1], pin.normal[2]).normalize();
+    const blended = n.lengthSq() > 0.1
+      ? n.clone().lerp(new THREE.Vector3(0, 1, 0), 0.3).normalize()
+      : new THREE.Vector3(0, 1, 0);
+    tmpProj.set(
+      pin.position[0] + blended.x * scale * 1.15,
+      pin.position[1] + blended.y * scale * 1.15,
+      pin.position[2] + blended.z * scale * 1.15,
+    );
+    tmpProj.project(camera);
+
+    if (tmpProj.z > 1) {
+      badge.style.display = 'none';
+      continue;
+    }
+
+    const sx = (tmpProj.x * 0.5 + 0.5) * w;
+    const sy = (-tmpProj.y * 0.5 + 0.5) * h;
+    badge.style.display = 'inline-flex';
+    badge.style.left = `${sx}px`;
+    badge.style.top = `${sy}px`;
+  }
+}
 
 // --- Smooth Spherical Orbit / Pan / Zoom Controller ---
 const orbit = {
@@ -222,6 +692,11 @@ let prevMouseY = 0;
 const keys = new Set<string>();
 
 renderer.domElement.addEventListener('mousedown', (e) => {
+  if (e.button === 0 && (pinModeActive || e.altKey)) {
+    e.preventDefault();
+    tryDropPinAtClientPos(e.clientX, e.clientY);
+    return;
+  }
   prevMouseX = e.clientX;
   prevMouseY = e.clientY;
   if (e.button === 2 || e.button === 1 || e.shiftKey) {
@@ -266,7 +741,16 @@ renderer.domElement.addEventListener(
 
 renderer.domElement.addEventListener('contextmenu', (e) => e.preventDefault());
 
-window.addEventListener('keydown', (e) => keys.add(e.code));
+window.addEventListener('keydown', (e) => {
+  if (document.activeElement === pinNoteInput) return;
+  keys.add(e.code);
+  if (e.code === 'KeyP' && !e.repeat) {
+    setPinMode(!pinModeActive);
+  } else if (e.code === 'Escape') {
+    if (pinModeActive) setPinMode(false);
+    if (!pinEditorEl.classList.contains('hidden')) closePinEditor();
+  }
+});
 window.addEventListener('keyup', (e) => keys.delete(e.code));
 
 function applyPreset(preset: CameraPreset, instant = false): void {
@@ -341,6 +825,7 @@ function loadScene(id: InspectorSceneId): void {
   activeSceneId = id;
   contentRoot.clear();
   guidesRoot.clear();
+  activeDeathStarRef = null;
   activeXWingRef = null;
   activeShipCockpitRef = null;
   activeShipType = null;
@@ -363,6 +848,7 @@ function loadScene(id: InspectorSceneId): void {
 
   if (id === 'death-star') {
     const ds = new DeathStarLevel();
+    activeDeathStarRef = ds;
     contentRoot.add(ds.root);
 
     const ai = new AiSquadronManager();
@@ -461,8 +947,56 @@ function loadScene(id: InspectorSceneId): void {
     modelOptionsSecEl.style.display = 'none';
   }
 
+  rebuildPinsUIAnd3D();
   applyPreset(entry.presets[0], true);
 }
+
+// --- Pin UI Events ---
+btnPinMode.addEventListener('click', () => setPinMode(!pinModeActive));
+btnPinSave.addEventListener('click', () => commitPinEditor());
+btnPinCancel.addEventListener('click', () => closePinEditor());
+chkShowPins.addEventListener('change', () => rebuildPinsUIAnd3D());
+
+pinTagRowEl.querySelectorAll('.tag-chip').forEach((chip) => {
+  chip.addEventListener('click', () => {
+    activeTag = chip.getAttribute('data-tag') || 'Change';
+    pinTagRowEl.querySelectorAll('.tag-chip').forEach((el) => {
+      el.classList.toggle('active', el === chip);
+    });
+  });
+});
+
+pinNoteInput.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && !e.shiftKey) {
+    e.preventDefault();
+    commitPinEditor();
+  } else if (e.key === 'Escape') {
+    closePinEditor();
+  }
+});
+
+btnCopyPins.addEventListener('click', async () => {
+  const md = formatPinsForAI();
+  try {
+    await navigator.clipboard.writeText(md);
+    btnCopyPins.textContent = 'Copied!';
+    setTimeout(() => {
+      btnCopyPins.textContent = 'Copy for AI';
+    }, 1800);
+  } catch {
+    window.prompt('Copy your 3D feedback notes:', md);
+  }
+});
+
+btnClearPins.addEventListener('click', () => {
+  if (pins.length === 0) return;
+  if (!window.confirm(`Clear all ${pins.length} feedback pins?`)) return;
+  pins = [];
+  selectedPinId = null;
+  closePinEditor();
+  rebuildPinsUIAnd3D();
+  void savePinsToStorage();
+});
 
 // Build scene selector list
 for (const s of SCENES) {
@@ -496,6 +1030,7 @@ resize();
 
 // Start on Death Star Trench Run overview!
 loadScene('death-star');
+void loadPinsFromStorage();
 
 // --- Animation Loop ---
 let lastTime = performance.now();
@@ -557,6 +1092,8 @@ function animate(now: number): void {
       [],
     );
   }
+
+  updateProjectedPinBadges();
 
   camReadoutEl.textContent =
     `Focus: (${orbit.target.x.toFixed(0)}, ${orbit.target.y.toFixed(0)}, ${orbit.target.z.toFixed(0)}) | ` +

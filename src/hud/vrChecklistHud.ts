@@ -19,7 +19,7 @@ export class VrChecklistHud {
   constructor() {
     this.canvas = document.createElement('canvas');
     this.canvas.width = 440;
-    this.canvas.height = 228;
+    this.canvas.height = 264;
     this.ctx = this.canvas.getContext('2d')!;
     this.tex = new THREE.CanvasTexture(this.canvas);
     this.tex.colorSpace = THREE.SRGBColorSpace;
@@ -30,7 +30,7 @@ export class VrChecklistHud {
       opacity: 0.88,
       depthTest: false,
     });
-    this.mesh = new THREE.Mesh(new THREE.PlaneGeometry(0.32, 0.166), mat);
+    this.mesh = new THREE.Mesh(new THREE.PlaneGeometry(0.32, 0.192), mat);
     // Positioned cleanly in upper-left canopy periphery — readable at a glance without cluttering center aim!
     this.mesh.position.set(-0.34, 0.21, -0.72);
     this.mesh.rotation.y = 0.34;
@@ -48,7 +48,7 @@ export class VrChecklistHud {
 
     const ctx = this.ctx;
     const W = 440;
-    const H = 228;
+    const H = 264;
     ctx.clearRect(0, 0, W, H);
 
     // Translucent sci-fi fighter HUD glass background

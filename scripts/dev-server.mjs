@@ -1,6 +1,6 @@
 import https from 'node:https';
 import os from 'node:os';
-import { existsSync, readFileSync, statSync, watch } from 'node:fs';
+import { existsSync, readFileSync, statSync, watch, writeFileSync } from 'node:fs';
 import { dirname, extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import selfsigned from 'selfsigned';
@@ -8,6 +8,7 @@ import { buildAll } from './build.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const distDir = resolve(root, 'dist');
+const annotationsFile = resolve(root, 'annotations.json');
 const PORT = Number(process.env.PORT) || 5173;
 
 const MIME_TYPES = {
@@ -56,6 +57,36 @@ const pems = selfsigned.generate([{ name: 'commonName', value: 'Starfighter VR L
 // 3. Start HTTPS static server on 0.0.0.0 so Quest 2 on the same Wi-Fi can connect!
 const server = https.createServer({ key: pems.private, cert: pems.cert }, (req, res) => {
   const urlPath = decodeURIComponent((req.url || '/').split('?')[0]);
+
+  // Local Inspector Annotations API (saves feedback pins to annotations.json in project root!)
+  if (urlPath === '/api/annotations') {
+    if (req.method === 'GET') {
+      const content = existsSync(annotationsFile) ? readFileSync(annotationsFile, 'utf8') : '[]';
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-cache' });
+      res.end(content);
+      return;
+    }
+    if (req.method === 'POST') {
+      let body = '';
+      req.on('data', (chunk) => {
+        body += chunk;
+        if (body.length > 512 * 1024) req.destroy();
+      });
+      req.on('end', () => {
+        try {
+          const parsed = JSON.parse(body);
+          writeFileSync(annotationsFile, JSON.stringify(parsed, null, 2), 'utf8');
+          res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ ok: true }));
+        } catch {
+          res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ ok: false, error: 'Invalid JSON' }));
+        }
+      });
+      return;
+    }
+  }
+
   let filePath = join(distDir, urlPath === '/' ? 'index.html' : urlPath);
 
   if (!filePath.startsWith(distDir)) {
