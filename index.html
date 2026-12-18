@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
+    <title>Brick Starfighter VR — Phase 2: Ship Roster & Combat Cockpit</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23ef6c1b'/%3E%3Ccircle cx='16' cy='16' r='8' fill='%232462d1'/%3E%3C/svg%3E" />
+    <link rel="stylesheet" href="./style.css" />
+    <script type="importmap">
+      {
+        "imports": {
+          "three": "./vendor/three.module.js"
+        }
+      }
+    </script>
+  </head>
+  <body>
+    <div id="app"></div>
+
+    <!-- Pre-VR & Desktop HUD Overlay -->
+    <div id="overlay">
+      <div id="top-bar">
+        <div class="badge">
+          <span class="badge-dot"></span>
+          <span id="ship-label">POE'S T-70 X-WING</span>
+        </div>
+        <div class="stats-bar">
+          <div class="stat">
+            <span class="stat-label">SCORE</span>
+            <span id="score-val" class="stat-value">0</span>
+          </div>
+          <div class="stat">
+            <span class="stat-label">SHIELDS</span>
+            <span id="shields-val" class="stat-value">100%</span>
+          </div>
+          <div class="stat">
+            <span class="stat-label">SPEED</span>
+            <span id="speed-val" class="stat-value">42</span>
+          </div>
+          <div class="stat">
+            <span class="stat-label">BOOST</span>
+            <span id="boost-val" class="stat-value">100%</span>
+          </div>
+          <div class="stat">
+            <span class="stat-label">MODE</span>
+            <span id="sfoils-val" class="stat-value">ATTACK</span>
+          </div>
+          <div class="stat">
+            <span class="stat-label">TORPEDO</span>
+            <span id="torp-val" class="stat-value">READY</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Center crosshair for desktop mode -->
+      <div id="desktop-crosshair" aria-hidden="true">
+        <div class="ch-ring"></div>
+        <div class="ch-dot"></div>
+      </div>
+
+      <!-- Hangar Launch Panel -->
+      <div id="launch-panel">
+        <h1>BRICK STARFIGHTER VR</h1>
+        <p class="subtitle">Choose your brick-built starfighter &amp; launch into the asteroid field</p>
+
+        <div class="ship-picker">
+          <span class="picker-label">SELECT STARFIGHTER:</span>
+          <div id="ship-cards" class="ship-cards"></div>
+        </div>
+
+        <div class="theme-picker">
+          <span class="picker-label">SQUADRON PAINT:</span>
+          <div id="theme-buttons" class="theme-buttons"></div>
+        </div>
+
+        <div class="action-row">
+          <button id="btn-enter-vr" class="btn-primary">ENTER VR (QUEST 2)</button>
+          <button id="btn-play-desktop" class="btn-secondary">FLY ON DESKTOP</button>
+        </div>
+
+        <div class="controls-grid">
+          <div>
+            <strong>Quest 2 VR</strong><br />
+            Right Stick: Pitch &amp; Roll &bull; Left Stick: Throttle &amp; Yaw<br />
+            Right Trigger: Lasers &bull; Side Grip: Proton Torpedo<br />
+            Left Trigger: Boost &bull; Left Stick Click: Hyperspace<br />
+            A/X: S-Foils (X-Wing) &bull; B/Y: Recenter Seat
+          </div>
+          <div>
+            <strong>Desktop Preview</strong><br />
+            Mouse / Arrows: Steer &bull; W/S: Throttle &bull; A/D: Roll<br />
+            Click / Space: Lasers &bull; Right-Click / E: Torpedo<br />
+            Shift: Boost &bull; H: Hyperspace Jump &bull; F: S-Foils<br />
+            1/2/3: Switch Ship &bull; C: Paint &bull; Esc: Hangar
+          </div>
+        </div>
+      </div>
+
+      <!-- Minimal bottom hint when actively flying on desktop -->
+      <div id="flight-hint" class="hidden">
+        <span>Click: lasers &bull; Right-Click/E: torpedo &bull; Shift: boost &bull; H: hyperspace &bull; 1/2/3: ship &bull; C: paint &bull; Esc: hangar</span>
+      </div>
+    </div>
+
+    <script type="module" src="./js/main.js"></script>
+  </body>
+</html>
