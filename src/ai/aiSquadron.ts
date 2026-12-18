@@ -5,6 +5,7 @@ import {
   createPlasticMaterial,
   createTranslucentGlowMaterial,
 } from '../brick/brickBuilder.js';
+import { HangarBay } from '../levels/deathStarLevel.js';
 import { DifficultyConfig } from '../levels/levelTypes.js';
 
 export type AiShipKind = 'tie' | 'xwing' | 'awing';
@@ -31,9 +32,11 @@ export interface AiFighter {
   respawnTimer: number;
   fireCooldown: number;
   evadeTimer: number;
+  launchTimer: number;
+  launchDir: THREE.Vector3;
   flybyCooldown: number;
   waypoint: THREE.Vector3;
-  state: 'patrol' | 'pursue' | 'evade';
+  state: 'launching' | 'patrol' | 'pursue' | 'evade';
 }
 
 interface AiLaserBolt {
@@ -112,39 +115,49 @@ export class AiSquadronManager {
     this.spawningEnabled = enabled;
   }
 
-  /** Spawns a full Star Wars fleet dogfight across the 560m approach & around the 920m Death Star! */
-  public spawnDeathStarBattle(deathStarCenter: THREE.Vector3, outerRadius = 460): void {
+  public onHangarLaunch: ((bay: HangarBay) => void) | null = null;
+  private hangarBays: HangarBay[] = [];
+  private nextHangarIdx = 0;
+
+  /** Spawns a full Star Wars fleet dogfight with TIEs launching straight out of the Death Star Hangar Bays! */
+  public spawnDeathStarBattle(
+    deathStarCenter: THREE.Vector3,
+    outerRadius = 460,
+    hangarBays: HangarBay[] = [],
+  ): void {
     this.clear();
     this.battleCenter.copy(deathStarCenter);
     this.deathStarRadius = outerRadius;
     this.battleRadius = outerRadius + 540;
+    this.hangarBays = hangarBays;
+    this.nextHangarIdx = 0;
     this.spawningEnabled = true;
 
+    const surfaceBays = hangarBays.filter((b) => !b.inTrench);
+
     // 30 Enemy Imperial AI TIE Fighters:
-    // - 10 Hunter-Killers (including 6 Trench Chasers!) actively hunting & chasing the player
-    // - 20 Fleet Interceptors swarming the approach, Death Star hemispheres & 180-deg equator!
+    // - First 14 start mid-scramble in front of the Death Star for instant action
+    // - Next 16 launch in staggered waves STRAIGHT OUT OF THE DEATH STAR HANGAR BAYS!
     for (let i = 0; i < 30; i++) {
       const mesh = this.buildLegoTieModel();
       const hunterRole = i < 10;
       const trenchHunter = i < 6;
+      const launchFromHangarLater = i >= 14 && surfaceBays.length > 0;
       let pos: THREE.Vector3;
 
-      if (i < 16) {
+      if (i < 14) {
         pos = new THREE.Vector3(
-          (Math.random() - 0.5) * 340,
-          (Math.random() - 0.5) * 160 + 25,
-          -150 + Math.random() * 460, // Dense battle cloud right across the 620m approach!
+          (Math.random() - 0.5) * 320,
+          (Math.random() - 0.5) * 150 + 25,
+          -140 + Math.random() * 430,
         );
       } else {
-        const ang = THREE.MathUtils.degToRad(6 + (i - 16) * 12.5);
-        const r = outerRadius + 40 + Math.random() * 110;
-        pos = new THREE.Vector3(
-          deathStarCenter.x + Math.sin(ang) * r,
-          (Math.random() - 0.5) * 120,
-          deathStarCenter.z + Math.cos(ang) * r,
-        );
+        // Staggered hangar launch wave: hidden inside bay until their launch timer fires!
+        const bay = surfaceBays[i % Math.max(1, surfaceBays.length)];
+        pos = bay ? bay.spawnPos.clone() : this.pickBattlePoint();
       }
       mesh.position.copy(pos);
+      mesh.visible = !launchFromHangarLater;
       this.root.add(mesh);
 
       this.fighters.push({
@@ -162,10 +175,13 @@ export class AiSquadronManager {
         radius: 5.8,
         hp: 2,
         maxHp: 2,
-        alive: true,
-        respawnTimer: 0,
+        alive: !launchFromHangarLater,
+        // Stagger hangar launches every ~0.55s so you watch a stream of TIEs pour out of the bay!
+        respawnTimer: launchFromHangarLater ? 0.5 + (i - 14) * 0.55 : 0,
         fireCooldown: 0.4 + Math.random() * 1.4,
         evadeTimer: 0,
+        launchTimer: 0,
+        launchDir: new THREE.Vector3(0, 0, 1),
         flybyCooldown: 0,
         waypoint: this.pickBattlePoint(),
         state: 'pursue',
@@ -203,6 +219,8 @@ export class AiSquadronManager {
         respawnTimer: 0,
         fireCooldown: 0.5 + Math.random() * 1.0,
         evadeTimer: 0,
+        launchTimer: 0,
+        launchDir: new THREE.Vector3(0, 0, -1),
         flybyCooldown: 0,
         waypoint: this.pickBattlePoint(),
         state: 'pursue',
@@ -240,6 +258,8 @@ export class AiSquadronManager {
         respawnTimer: 0,
         fireCooldown: 0.4 + Math.random() * 0.9,
         evadeTimer: 0,
+        launchTimer: 0,
+        launchDir: new THREE.Vector3(0, 0, -1),
         flybyCooldown: 0,
         waypoint: this.pickBattlePoint(),
         state: 'pursue',
@@ -323,6 +343,18 @@ export class AiSquadronManager {
       f.fireCooldown = Math.max(0, f.fireCooldown - dt);
       f.flybyCooldown = Math.max(0, f.flybyCooldown - dt);
 
+      // Dramatic Hangar Bay Launch! TIE rockets straight out of the glowing bay door for 1.3s before banking!
+      if (f.state === 'launching') {
+        f.launchTimer -= dt;
+        f.position.addScaledVector(f.launchDir, 76 * dt);
+        f.mesh.position.copy(f.position);
+        f.mesh.quaternion.copy(f.quaternion);
+        if (f.launchTimer <= 0) {
+          f.state = 'pursue';
+        }
+        continue;
+      }
+
       let aimTargetPos: THREE.Vector3 | null = null;
       let targetIsPlayer = false;
 
@@ -389,8 +421,8 @@ export class AiSquadronManager {
       // Trench-hunter TIEs can dive INSIDE the open equatorial trench to chase you during Stage 2!
       const fromCenter = new THREE.Vector3().subVectors(f.position, this.battleCenter);
       const distFromDS = fromCenter.length();
-      const allowInTrench = trenchOpen && f.trenchHunter && Math.abs(fromCenter.y) < 18;
-      const minClearR = allowInTrench ? this.deathStarRadius - 36 : this.deathStarRadius + 24;
+      const allowInTrench = trenchOpen && f.trenchHunter && Math.abs(fromCenter.y) < 30;
+      const minClearR = allowInTrench ? this.deathStarRadius - 56 : this.deathStarRadius + 24;
       if (distFromDS < minClearR) {
         const pushOut = fromCenter.normalize();
         this.tmpDir.lerp(pushOut, 0.82).normalize();
@@ -538,33 +570,65 @@ export class AiSquadronManager {
   }
 
   private respawnFighter(f: AiFighter, playerPos: THREE.Vector3, dropInTrench = false): void {
-    if (dropInTrench && f.trenchHunter) {
-      // Drop trench-pursuing TIEs directly into the equatorial trench slightly ahead/behind the player!
-      const rel = new THREE.Vector3().subVectors(playerPos, this.battleCenter);
-      const playerAng = Math.atan2(rel.x, rel.z);
-      const angOffset = (Math.random() < 0.6 ? -1 : 1) * THREE.MathUtils.degToRad(6 + Math.random() * 5);
-      const spawnAng = playerAng + angOffset;
-      const r = this.deathStarRadius - 18;
-      f.position.set(
-        this.battleCenter.x + Math.sin(spawnAng) * r,
-        (Math.random() - 0.5) * 16,
-        this.battleCenter.z + Math.cos(spawnAng) * r,
-      );
-    } else {
-      // Spawn reinforcements near the active battle zone (~180-280m from the player!)
-      const offset = new THREE.Vector3(
-        (Math.random() - 0.5) * 320,
-        (Math.random() - 0.5) * 140 + 40,
-        (Math.random() - 0.5) * 320,
-      );
-      if (offset.length() < 150) offset.normalize().multiplyScalar(180);
-      f.position.copy(playerPos).add(offset);
+    // Imperial TIE Fighters ONLY launch from OPEN (unsealed!) Death Star Hangar Bays!
+    if (f.team === 'imperial' && this.hangarBays.length > 0) {
+      const trenchBay = this.hangarBays.find((b) => b.inTrench && !b.sealed);
+      const openSurfaceBays = this.hangarBays.filter((b) => !b.inTrench && !b.sealed);
 
-      const rel = new THREE.Vector3().subVectors(f.position, this.battleCenter);
-      if (rel.length() < this.deathStarRadius + 40) {
-        rel.normalize().multiplyScalar(this.deathStarRadius + 55);
-        f.position.copy(this.battleCenter).add(rel);
+      let bay: HangarBay | null = null;
+      if (dropInTrench && f.trenchHunter && trenchBay) {
+        bay = trenchBay;
+      } else if (openSurfaceBays.length > 0) {
+        bay = openSurfaceBays[this.nextHangarIdx % openSurfaceBays.length];
+        this.nextHangarIdx++;
       }
+
+      // If all eligible hangars are SEALED SHUT, no more TIE fighters can come out!
+      if (!bay) {
+        f.respawnTimer = 4.0;
+        return;
+      }
+
+      // Wide lateral spread across the massive 100m+ hangar bay mouth!
+      const spreadX = bay.inTrench ? 22 : 36;
+      const spreadY = bay.inTrench ? 14 : 18;
+      const sideJitter = new THREE.Vector3(
+        (Math.random() - 0.5) * spreadX,
+        (Math.random() - 0.5) * spreadY,
+        (Math.random() - 0.5) * 10,
+      );
+      f.position.copy(bay.spawnPos).add(sideJitter);
+      f.launchDir.copy(bay.launchDir);
+
+      // Orient TIE nose (-Z) straight outward along bay.launchDir!
+      const lookPt = f.position.clone().add(f.launchDir);
+      this.tmpLookMat.lookAt(f.position, lookPt, this.upVec);
+      f.quaternion.setFromRotationMatrix(this.tmpLookMat);
+
+      f.hp = f.maxHp;
+      f.alive = true;
+      f.state = 'launching';
+      f.launchTimer = bay.inTrench ? 0.65 : 1.35;
+      f.mesh.position.copy(f.position);
+      f.mesh.quaternion.copy(f.quaternion);
+      f.mesh.visible = true;
+      this.onHangarLaunch?.(bay);
+      return;
+    }
+
+    // Friendly Rebel reinforcements jump in from outer battle space
+    const offset = new THREE.Vector3(
+      (Math.random() - 0.5) * 320,
+      (Math.random() - 0.5) * 140 + 40,
+      (Math.random() - 0.5) * 320,
+    );
+    if (offset.length() < 150) offset.normalize().multiplyScalar(180);
+    f.position.copy(playerPos).add(offset);
+
+    const rel = new THREE.Vector3().subVectors(f.position, this.battleCenter);
+    if (rel.length() < this.deathStarRadius + 40) {
+      rel.normalize().multiplyScalar(this.deathStarRadius + 55);
+      f.position.copy(this.battleCenter).add(rel);
     }
 
     f.hp = f.maxHp;

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { AiFighter, AiSquadronManager } from '../ai/aiSquadron.js';
 import { FLIGHT_CONFIG } from '../config/themes.js';
-import { DeathStarLevel, DefenseTurret, ShieldGenerator } from '../levels/deathStarLevel.js';
+import { DeathStarLevel, DefenseTurret, HangarController, ShieldGenerator } from '../levels/deathStarLevel.js';
 import { BrickAsteroid, SpaceWorld, TargetDrone } from '../world/spaceWorld.js';
 
 interface LaserBolt {
@@ -12,7 +12,7 @@ interface LaserBolt {
 }
 
 export interface HomingTargetRef {
-  kind: 'drone' | 'asteroid' | 'tie' | 'turret' | 'shield-gen' | 'exhaust-port';
+  kind: 'drone' | 'asteroid' | 'tie' | 'turret' | 'hangar-ctrl' | 'shield-gen' | 'exhaust-port';
   position: THREE.Vector3;
   isAlive: () => boolean;
 }
@@ -62,6 +62,8 @@ export interface CombatCallbacks {
   onAsteroidHit: (pos: THREE.Vector3) => void;
   onEnemyTieDestroyed: (fighter: AiFighter) => void;
   onTurretDestroyed: (turret: DefenseTurret) => void;
+  onHangarControllerDestroyed: (ctrl: HangarController, allSealed: boolean) => void;
+  onShieldGeneratorLocked: () => void;
   onShieldGeneratorDestroyed: (gen: ShieldGenerator, allDown: boolean) => void;
   onExhaustPortDeflected: () => void;
   onExhaustPortHit: (pos: THREE.Vector3) => void;
@@ -353,21 +355,46 @@ export class WeaponsAndFx {
       }
 
       if (!hit && ctx.deathStar && ctx.deathStar.stage !== 'destroyed') {
-        // Check Stage 1 Shield Generators!
-        for (const gen of ctx.deathStar.shieldGenerators) {
-          if (!gen.alive) continue;
-          if (this.hitTestSphere(pos, gen.position, gen.radius + 2.0)) {
-            const res = ctx.deathStar.damageShieldGenerator(gen, 1);
+        // Check Stage 1 Hangar Door Controllers!
+        for (const ctrl of ctx.deathStar.hangarControllers) {
+          if (!ctrl.alive) continue;
+          if (this.hitTestSphere(pos, ctrl.position, ctrl.radius + 2.2)) {
+            const res = ctx.deathStar.damageHangarController(ctrl, 1);
             if (res.destroyed) {
-              this.spawnShockwave(gen.position, 32);
-              this.spawnBrickExplosion(gen.position, 72, 54, false, true, 1.4);
-              callbacks.onShieldGeneratorDestroyed(gen, res.allDown);
+              this.spawnShockwave(ctrl.position, 36);
+              this.spawnBrickExplosion(ctrl.position, 78, 56, false, false, 1.4);
+              callbacks.onHangarControllerDestroyed(ctrl, res.allSealed);
             } else {
-              this.spawnBrickExplosion(pos, 14, 24, false, true);
+              this.spawnBrickExplosion(pos, 14, 24, false, false);
               callbacks.onAsteroidHit(pos);
             }
             hit = true;
             break;
+          }
+        }
+
+        // Check Stage 2 Shield Generators!
+        if (!hit) {
+          for (const gen of ctx.deathStar.shieldGenerators) {
+            if (!gen.alive) continue;
+            if (this.hitTestSphere(pos, gen.position, gen.radius + 2.0)) {
+              if (ctx.deathStar.stage === 'hangars') {
+                this.spawnBrickExplosion(pos, 12, 22, false, true);
+                callbacks.onShieldGeneratorLocked();
+              } else {
+                const res = ctx.deathStar.damageShieldGenerator(gen, 1);
+                if (res.destroyed) {
+                  this.spawnShockwave(gen.position, 32);
+                  this.spawnBrickExplosion(gen.position, 72, 54, false, true, 1.4);
+                  callbacks.onShieldGeneratorDestroyed(gen, res.allDown);
+                } else {
+                  this.spawnBrickExplosion(pos, 14, 24, false, true);
+                  callbacks.onAsteroidHit(pos);
+                }
+              }
+              hit = true;
+              break;
+            }
           }
         }
 
@@ -479,7 +506,17 @@ export class WeaponsAndFx {
 
       let shouldDetonate = false;
 
-      if (ctx.deathStar && ctx.deathStar.stage === 'shields') {
+      if (ctx.deathStar && ctx.deathStar.stage === 'hangars') {
+        for (const ctrl of ctx.deathStar.hangarControllers) {
+          if (!ctrl.alive) continue;
+          if (this.hitTestSphere(torp.pos, ctrl.position, ctrl.radius + 4.5)) {
+            shouldDetonate = true;
+            break;
+          }
+        }
+      }
+
+      if (!shouldDetonate && ctx.deathStar && ctx.deathStar.stage === 'shields') {
         for (const gen of ctx.deathStar.shieldGenerators) {
           if (!gen.alive) continue;
           if (this.hitTestSphere(torp.pos, gen.position, gen.radius + 4.5)) {
@@ -650,13 +687,27 @@ export class WeaponsAndFx {
     }
 
     if (ctx.deathStar && ctx.deathStar.stage !== 'destroyed') {
+      for (const ctrl of ctx.deathStar.hangarControllers) {
+        if (!ctrl.alive) continue;
+        if (this.hitTestSphere(blastPos, ctrl.position, blastRadius + ctrl.radius)) {
+          const res = ctx.deathStar.damageHangarController(ctrl, 10);
+          if (res.destroyed) {
+            kills++;
+            callbacks.onHangarControllerDestroyed(ctrl, res.allSealed);
+          }
+        }
+      }
       for (const gen of ctx.deathStar.shieldGenerators) {
         if (!gen.alive) continue;
         if (this.hitTestSphere(blastPos, gen.position, blastRadius + gen.radius)) {
-          const res = ctx.deathStar.damageShieldGenerator(gen, 10);
-          if (res.destroyed) {
-            kills++;
-            callbacks.onShieldGeneratorDestroyed(gen, res.allDown);
+          if (ctx.deathStar.stage === 'hangars') {
+            callbacks.onShieldGeneratorLocked();
+          } else {
+            const res = ctx.deathStar.damageShieldGenerator(gen, 10);
+            if (res.destroyed) {
+              kills++;
+              callbacks.onShieldGeneratorDestroyed(gen, res.allDown);
+            }
           }
         }
       }

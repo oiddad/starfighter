@@ -41,11 +41,11 @@ const SCENES: SceneEntry[] = [
     gridDivisions: 18, // 200m squares!
     gridY: -1160,
     specs: [
-      'Stage 1 (2:00): Destroy 4 Shield Generators',
-      'Stage 2 (2:30): 180° Trench -> Exhaust Port',
-      'Spawn: (0, 52, +420) -> 620m Approach',
+      'Stage 1 (2:00): Blow Up 2 Hangar Controllers',
+      'Stage 2 (2:00): Destroy 4 Shield Generators',
+      'Stage 3 (2:30): 180° Trench -> Exhaust Port',
       'Death Star: 2.3km dia (r=1,150m)',
-      'Trench Run: Full 180° (~3,540m long!)',
+      'Trench Size: 76m tall x 76m deep (180° / ~3.5km)',
       'Turrets: 28 Tall Towers (18 Surf + 10 Trench)',
       'AI Battle: 30 TIEs (6 Trench Chasers) + 20 Allies',
       'Grid Square = 200m x 200m',
@@ -55,6 +55,7 @@ const SCENES: SceneEntry[] = [
       { label: 'Pilot Spawn POV', target: [0, 15, -200], yaw: 0, pitch: 0.06, distance: 660 },
       { label: 'Top-Down 180°', target: [180, 0, -1350], yaw: 0, pitch: 1.52, distance: 3800 },
       { label: 'Shield Generators', target: [0, 40, -240], yaw: 0.25, pitch: 0.16, distance: 780 },
+      { label: 'Docking Bay 327', target: [188, 124, -224], yaw: 0.22, pitch: 0.12, distance: 155 },
       { label: 'Trench Mouth', target: [40, 0, -200], yaw: 0.42, pitch: 0.12, distance: 210 },
       { label: 'Exhaust Port (180°)', target: [0, 0, -2450], yaw: Math.PI - 0.35, pitch: 0.16, distance: 175 },
     ],
@@ -304,7 +305,7 @@ function buildDeathStarGuides(ds: DeathStarLevel): void {
     ds.equatorPoint(0, ds.outerRadius - 10, 0),
   ];
   for (let deg = 5; deg <= 180; deg += 5) {
-    pts.push(ds.equatorPoint(THREE.MathUtils.degToRad(deg), ds.trenchFloorRadius + 24, 0));
+    pts.push(ds.equatorPoint(THREE.MathUtils.degToRad(deg), ds.trenchFloorRadius + 36, 0));
   }
   pts.push(ds.exhaustPortPos.clone());
   pts.push(ds.equatorPoint(THREE.MathUtils.degToRad(186), ds.outerRadius + 210, 110));
@@ -365,7 +366,7 @@ function loadScene(id: InspectorSceneId): void {
     contentRoot.add(ds.root);
 
     const ai = new AiSquadronManager();
-    ai.spawnDeathStarBattle(ds.center, ds.outerRadius);
+    ai.spawnDeathStarBattle(ds.center, ds.outerRadius, ds.hangarBays);
     contentRoot.add(ai.root);
 
     buildDeathStarGuides(ds);

@@ -467,6 +467,43 @@ export class SoundEngine {
     osc.stop(now + 0.3);
   }
 
+  /** Heavy mechanical blast-door grinding + deep hydraulic SLAM when a Death Star Hangar seals shut! */
+  public playHangarDoorSlam(): void {
+    if (!this.ctx || !this.masterGain) return;
+    const now = this.ctx.currentTime;
+
+    // 1. Mechanical door grinding rumble (0.0 - 0.95s)
+    const grind = this.ctx.createOscillator();
+    const gFilter = this.ctx.createBiquadFilter();
+    const gGain = this.ctx.createGain();
+    grind.type = 'sawtooth';
+    grind.frequency.setValueAtTime(68, now);
+    grind.frequency.linearRampToValueAtTime(52, now + 0.95);
+    gFilter.type = 'lowpass';
+    gFilter.frequency.value = 190;
+    gGain.gain.setValueAtTime(0.24, now);
+    gGain.gain.linearRampToValueAtTime(0.28, now + 0.85);
+    gGain.gain.exponentialRampToValueAtTime(0.001, now + 1.0);
+    grind.connect(gFilter);
+    gFilter.connect(gGain);
+    gGain.connect(this.masterGain);
+    grind.start(now);
+    grind.stop(now + 1.02);
+
+    // 2. Massive metallic CLANK-THUD when the two doors lock shut (t = 0.92s)
+    const slam = this.ctx.createOscillator();
+    const sGain = this.ctx.createGain();
+    slam.type = 'sine';
+    slam.frequency.setValueAtTime(140, now + 0.92);
+    slam.frequency.exponentialRampToValueAtTime(28, now + 1.28);
+    sGain.gain.setValueAtTime(0.65, now + 0.92);
+    sGain.gain.exponentialRampToValueAtTime(0.001, now + 1.32);
+    slam.connect(sGain);
+    sGain.connect(this.masterGain);
+    slam.start(now + 0.92);
+    slam.stop(now + 1.35);
+  }
+
   /** Iconic howling Doppler TIE Fighter flyby screech when an enemy TIE zips past your cockpit! */
   public playTieFlyby(): void {
     if (!this.ctx || !this.masterGain) return;

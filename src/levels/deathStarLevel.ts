@@ -31,7 +31,35 @@ export interface ShieldGenerator {
   beaconRing: THREE.Mesh;
 }
 
-export type DeathStarStage = 'shields' | 'trench' | 'escaping' | 'destroyed';
+export interface HangarBay {
+  id: string;
+  group: THREE.Group;
+  spawnPos: THREE.Vector3;
+  launchDir: THREE.Vector3;
+  fieldMesh: THREE.Mesh;
+  fieldMat: THREE.MeshBasicMaterial;
+  leftDoor: THREE.Mesh;
+  rightDoor: THREE.Mesh;
+  bayW: number;
+  doorClosedProgress: number; // 0 = wide open, 1 = sealed shut!
+  sealed: boolean;
+  flashTimer: number;
+  inTrench: boolean;
+}
+
+export interface HangarController {
+  id: string;
+  bayId: string;
+  group: THREE.Group;
+  position: THREE.Vector3;
+  radius: number;
+  hp: number;
+  maxHp: number;
+  alive: boolean;
+  beaconRing: THREE.Mesh;
+}
+
+export type DeathStarStage = 'hangars' | 'shields' | 'trench' | 'escaping' | 'destroyed';
 
 export interface SurfaceCollisionResult {
   collided: boolean;
@@ -65,9 +93,9 @@ export class DeathStarLevel {
   public readonly root = new THREE.Group();
   public readonly center = new THREE.Vector3(0, 0, -1350);
   public readonly outerRadius = 1150;
-  public readonly trenchDepth = 52;
-  public readonly trenchFloorRadius = 1098;
-  public readonly trenchHalfHeight = 25; // 50m tall equatorial canyon opening
+  public readonly trenchDepth = 76;
+  public readonly trenchFloorRadius = 1074;
+  public readonly trenchHalfHeight = 38; // 76m tall equatorial canyon opening!
 
   /** Spawn 620m in front of the colossal 2.3km Death Star front face (z = -200)! */
   public readonly spawnPosition = new THREE.Vector3(0, 52, 420);
@@ -80,14 +108,17 @@ export class DeathStarLevel {
 
   public readonly turrets: DefenseTurret[] = [];
   public readonly shieldGenerators: ShieldGenerator[] = [];
+  public readonly hangarBays: HangarBay[] = [];
+  public readonly hangarControllers: HangarController[] = [];
 
   public exhaustPortAlive = true;
-  public stage: DeathStarStage = 'shields';
+  public stage: DeathStarStage = 'hangars';
   public stageTimeRemaining = 120;
   public escapeTimer = 0;
   private chainSparkTimer = 0;
 
   // Stage time limits (seconds)
+  public readonly stage0HangarsTimeLimit = 120;
   public readonly stage1TimeLimit = 120;
   public readonly stage2TimeLimit = 150;
 
@@ -120,6 +151,7 @@ export class DeathStarLevel {
     this.buildTrenchShieldBarrier();
     this.buildSuperlaserDish();
     this.buildShieldGenerators();
+    this.buildImperialHangarBays();
     this.buildEquatorialTrenchDetails();
     this.buildSurfaceAndTrenchTurrets();
     this.buildThermalExhaustPort();
@@ -144,8 +176,8 @@ export class DeathStarLevel {
   }
 
   public reset(): void {
-    this.stage = 'shields';
-    this.stageTimeRemaining = this.stage1TimeLimit;
+    this.stage = 'hangars';
+    this.stageTimeRemaining = this.stage0HangarsTimeLimit;
     this.exhaustPortAlive = true;
     this.escapeTimer = 0;
     this.victoryFxTimer = 0;
@@ -155,6 +187,20 @@ export class DeathStarLevel {
     this.victorySphereMesh.visible = false;
     this.exhaustCoreMat.emissive.setHex(0x38e8ff);
     this.exhaustCoreMat.emissiveIntensity = 2.4;
+
+    for (const bay of this.hangarBays) {
+      bay.sealed = false;
+      bay.doorClosedProgress = 0;
+      bay.fieldMesh.visible = true;
+      bay.leftDoor.position.x = -(bay.bayW * 0.78);
+      bay.rightDoor.position.x = bay.bayW * 0.78;
+    }
+
+    for (const ctrl of this.hangarControllers) {
+      ctrl.alive = true;
+      ctrl.hp = ctrl.maxHp;
+      ctrl.group.visible = true;
+    }
 
     for (const g of this.shieldGenerators) {
       g.alive = true;
@@ -168,6 +214,14 @@ export class DeathStarLevel {
       t.baseGroup.visible = true;
       t.fireCooldown = 0.8 + Math.random() * 2.0;
     }
+  }
+
+  public getRemainingHangarControllersCount(): number {
+    let n = 0;
+    for (const c of this.hangarControllers) {
+      if (c.alive) n++;
+    }
+    return n;
   }
 
   public getRemainingGeneratorsCount(): number {
@@ -189,16 +243,44 @@ export class DeathStarLevel {
     if (this.stage === 'destroyed') return 'VICTORY! DEATH STAR GONE!';
     if (this.stage === 'escaping') return `PULL UP! ESCAPE ${this.escapeTimer.toFixed(1)}s`;
     const clk = this.formatTime(this.stageTimeRemaining);
+    if (this.stage === 'hangars') {
+      const left = this.getRemainingHangarControllersCount();
+      if (isXWing && !sFoilsOpen) return `LOCK S-FOILS! HANGARS:${left} [${clk}]`;
+      return `SEAL HANGARS: ${left}/2 [${clk}]`;
+    }
     if (this.stage === 'shields') {
       const left = this.getRemainingGeneratorsCount();
-      if (isXWing && !sFoilsOpen) return `LOCK S-FOILS! GENS:${left} [${clk}]`;
       return `SHIELD GENS: ${left}/4 [${clk}]`;
     }
     return `TRENCH -> EXHAUST [${clk}]`;
   }
 
+  public damageHangarController(ctrl: HangarController, dmg: number): { destroyed: boolean; allSealed: boolean } {
+    if (!ctrl.alive) return { destroyed: false, allSealed: false };
+    ctrl.hp -= dmg;
+    if (ctrl.hp <= 0) {
+      ctrl.alive = false;
+      ctrl.group.visible = false;
+
+      // Slam the matching Hangar Bay blast doors SHUT so no more TIE fighters can come out!
+      const bay = this.hangarBays.find((b) => b.id === ctrl.bayId);
+      if (bay) {
+        bay.sealed = true;
+        bay.fieldMesh.visible = false;
+      }
+
+      const allSealed = this.getRemainingHangarControllersCount() === 0;
+      if (allSealed && this.stage === 'hangars') {
+        this.stage = 'shields';
+        this.stageTimeRemaining = this.stage1TimeLimit;
+      }
+      return { destroyed: true, allSealed };
+    }
+    return { destroyed: false, allSealed: false };
+  }
+
   public damageShieldGenerator(gen: ShieldGenerator, dmg: number): { destroyed: boolean; allDown: boolean } {
-    if (!gen.alive) return { destroyed: false, allDown: false };
+    if (this.stage !== 'shields' || !gen.alive) return { destroyed: false, allDown: false };
     gen.hp -= dmg;
     if (gen.hp <= 0) {
       gen.alive = false;
@@ -252,8 +334,8 @@ export class DeathStarLevel {
     const absY = Math.abs(rel.y);
     const shipMargin = 4.5;
 
-    // 1. STAGE 1 TRENCH SHIELD BARRIER: seals the entire outer sphere smoothly until all 4 generators fall!
-    if (this.stage === 'shields') {
+    // 1. STAGE 1 & 2 TRENCH SHIELD BARRIER: seals the entire outer sphere smoothly until hangars & generators are cleared!
+    if (this.stage === 'hangars' || this.stage === 'shields') {
       const solidR = this.outerRadius + shipMargin;
       if (r < solidR) {
         const normal = rel.clone().normalize();
@@ -321,8 +403,40 @@ export class DeathStarLevel {
       g.beaconRing.scale.setScalar(1 + Math.sin(t * 4.5) * 0.12);
     }
 
+    for (const ctrl of this.hangarControllers) {
+      if (!ctrl.alive) continue;
+      ctrl.beaconRing.rotation.z += dt * 2.5;
+      ctrl.beaconRing.scale.setScalar(1 + Math.sin(t * 5.2) * 0.14);
+    }
+
+    // Animate Hangar Bay magnetic containment field shimmer, launch flashes, AND sliding blast doors!
+    for (const bay of this.hangarBays) {
+      if (bay.sealed && bay.doorClosedProgress < 1) {
+        bay.doorClosedProgress = Math.min(1, bay.doorClosedProgress + dt * 0.95);
+        // Smooth ease-in-out heavy blast door slam!
+        const ease = bay.doorClosedProgress * bay.doorClosedProgress * (3 - 2 * bay.doorClosedProgress);
+        const openX = bay.bayW * 0.78;
+        const closedX = bay.bayW * 0.255;
+        const curX = THREE.MathUtils.lerp(openX, closedX, ease);
+        bay.leftDoor.position.x = -curX;
+        bay.rightDoor.position.x = curX;
+      }
+
+      if (!bay.sealed) {
+        if (bay.flashTimer > 0) {
+          bay.flashTimer = Math.max(0, bay.flashTimer - dt);
+          const boost = bay.flashTimer / 0.45;
+          bay.fieldMat.opacity = 0.42 + boost * 0.52;
+          bay.fieldMat.color.setHex(boost > 0.35 ? 0xffffff : 0x70f0ff);
+        } else {
+          bay.fieldMat.opacity = 0.36 + 0.08 * Math.sin(t * 4.0);
+          bay.fieldMat.color.setHex(0x64dcff);
+        }
+      }
+    }
+
     // 2. Tick Stage Countdown Timer (when player is actively flying!)
-    if (playerActive && (this.stage === 'shields' || this.stage === 'trench')) {
+    if (playerActive && (this.stage === 'hangars' || this.stage === 'shields' || this.stage === 'trench')) {
       this.stageTimeRemaining -= dt;
       if (this.stageTimeRemaining <= 0) {
         this.stageTimeRemaining = 0;
@@ -378,11 +492,11 @@ export class DeathStarLevel {
     }
 
     // 6. Swivel live brick turbolaser towers toward the player & fire green bolts!
-    if (this.stage === 'shields' || this.stage === 'trench') {
+    if (this.stage === 'hangars' || this.stage === 'shields' || this.stage === 'trench') {
       for (const turret of this.turrets) {
         if (!turret.alive) continue;
-        // Trench turrets wait until Stage 2 (once the trench shield drops!)
-        if (turret.inTrench && this.stage === 'shields') continue;
+        // Trench turrets wait until Stage 3 (once the trench shield drops!)
+        if (turret.inTrench && this.stage !== 'trench') continue;
 
         const dist = turret.position.distanceTo(playerPos);
         if (dist < 460) {
@@ -648,6 +762,180 @@ export class DeathStarLevel {
     });
   }
 
+  public triggerHangarLaunchFlash(bay: HangarBay): void {
+    bay.flashTimer = 0.45;
+  }
+
+  /**
+   * Builds 3 iconic LEGO Imperial Death Star Hangar Bays (Docking Bay 327 style!)
+   * that AI TIE Fighters physically launch straight out of!
+   */
+  private buildImperialHangarBays(): void {
+    const matBayInterior = createPlasticMaterial(0x131722, { roughness: 0.5, metalness: 0.2 });
+    const matStripWhite = createTranslucentGlowMaterial(0xeef8ff, 2.2);
+    const matRunwayAmber = createTranslucentGlowMaterial(0xff9b24, 1.9);
+
+    const createBay = (
+      id: string,
+      worldPos: THREE.Vector3,
+      outwardNormal: THREE.Vector3,
+      bayW: number,
+      bayH: number,
+      inTrench: boolean,
+    ) => {
+      const g = new THREE.Group();
+      g.position.copy(worldPos);
+      // Local +Z faces outward along outwardNormal (direction TIEs launch!)
+      g.lookAt(worldPos.clone().add(outwardNormal));
+      this.stationGroup.add(g);
+
+      // Heavy armored stepped LEGO docking bay frame (scaled up for monumental 2.3km presence!)
+      const frameT = inTrench ? 6.5 : 10.5;
+      const depth = inTrench ? 32 : 48;
+      addBrick(g, null, 0, bayH * 0.5 + frameT * 0.5, 0, bayW + frameT * 2, frameT, depth, this.matHullLight);
+      addBrick(g, null, 0, -(bayH * 0.5 + frameT * 0.5), 0, bayW + frameT * 2, frameT, depth, this.matHullLight);
+      addBrick(g, null, -(bayW * 0.5 + frameT * 0.5), 0, 0, frameT, bayH, depth, this.matHullDark);
+      addBrick(g, null, bayW * 0.5 + frameT * 0.5, 0, 0, frameT, bayH, depth, this.matHullDark);
+
+      // Dark recessed interior back wall, floor & ceiling so you can look deep INSIDE the hangar!
+      addBrick(g, null, 0, 0, -depth * 0.48, bayW, bayH, 4, matBayInterior);
+      addBrick(g, null, 0, -bayH * 0.48, -depth * 0.08, bayW, 2.2, depth * 0.88, matBayInterior);
+      addBrick(g, null, 0, bayH * 0.48, -depth * 0.08, bayW, 2.2, depth * 0.88, matBayInterior);
+
+      // Iconic bright glowing white overhead hangar ceiling light panels + amber deck guide strips!
+      for (const sx of [-bayW * 0.32, -bayW * 0.11, bayW * 0.11, bayW * 0.32]) {
+        addBrick(g, null, sx, bayH * 0.42, -4, 5.2, 1.6, depth * 0.72, matStripWhite);
+      }
+      for (const sx of [-bayW * 0.36, bayW * 0.36]) {
+        addBrick(g, null, sx, -bayH * 0.42, 6, 3.6, 1.6, depth * 0.76, matRunwayAmber);
+      }
+      // Corner amber docking approach beacons outside the bay mouth
+      const beaconSz = inTrench ? 4.5 : 7.0;
+      for (const sx of [-1, 1]) {
+        for (const sy of [-1, 1]) {
+          const b = new THREE.Mesh(new THREE.BoxGeometry(beaconSz, beaconSz, beaconSz), matRunwayAmber);
+          b.position.set(sx * (bayW * 0.5 + frameT * 0.5), sy * (bayH * 0.5 + frameT * 0.5), depth * 0.52);
+          g.add(b);
+        }
+      }
+
+      // Shimmering translucent blue-white magnetic containment forcefield across the bay opening!
+      const fieldMat = new THREE.MeshBasicMaterial({
+        color: 0x64dcff,
+        transparent: true,
+        opacity: 0.38,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const fieldMesh = new THREE.Mesh(new THREE.PlaneGeometry(bayW, bayH), fieldMat);
+      fieldMesh.position.z = depth * 0.42;
+      g.add(fieldMesh);
+
+      // Massive Sliding Armored LEGO Blast Doors (tucked open in pockets, slam shut when Controller is blown up!)
+      const doorMat = createPlasticMaterial(0x3b4252, { roughness: 0.3, metalness: 0.22 });
+      const stripeMat = createPlasticMaterial(0xf29f24, { roughness: 0.25, metalness: 0.1 });
+      const doorW = bayW * 0.52;
+      const doorH = bayH * 1.02;
+
+      const buildDoorLeaf = (side: -1 | 1) => {
+        const leaf = new THREE.Mesh(new THREE.BoxGeometry(doorW, doorH, 5.5), doorMat);
+        leaf.position.set(side * (bayW * 0.78), 0, depth * 0.34);
+        // High-visibility amber hazard edge stripe along the inner meeting seam!
+        const edgeStripe = new THREE.Mesh(new THREE.BoxGeometry(3.5, doorH * 0.9, 6.2), stripeMat);
+        edgeStripe.position.x = -side * (doorW * 0.46);
+        leaf.add(edgeStripe);
+        g.add(leaf);
+        return leaf;
+      };
+
+      const leftDoor = buildDoorLeaf(-1);
+      const rightDoor = buildDoorLeaf(1);
+
+      // Build the destructible Hangar Door Controller Tower right beside each front Hangar Bay!
+      if (!inTrench) {
+        const ctrlGroup = new THREE.Group();
+        const sideSign = id === 'docking-bay-327' ? 1 : -1;
+        // Perched right beside the hangar mouth so it's unmistakably linked to that bay!
+        const localCtrlX = sideSign * (bayW * 0.5 + frameT + 14);
+        ctrlGroup.position.set(localCtrlX, 0, depth * 0.35);
+        g.add(ctrlGroup);
+
+        // Armored LEGO control tower + pulsing bright orange-red reactor core!
+        addBrick(ctrlGroup, null, 0, 0, 0, 18, 22, 18, this.matHullDark);
+        addBrick(ctrlGroup, null, 0, 0, 11, 12, 16, 10, this.matHullLight);
+
+        const coreGlow = createTranslucentGlowMaterial(0xff6b1a, 2.5);
+        const core = new THREE.Mesh(new THREE.SphereGeometry(8.5, 16, 14), coreGlow);
+        core.position.set(0, 0, 18);
+        ctrlGroup.add(core);
+
+        const beaconRing = new THREE.Mesh(
+          new THREE.TorusGeometry(13.5, 1.2, 8, 24),
+          createTranslucentGlowMaterial(0xffaa2b, 2.2),
+        );
+        beaconRing.position.set(0, 0, 18);
+        ctrlGroup.add(beaconRing);
+
+        // Compute world position of the controller core for target lock & collision!
+        g.updateMatrixWorld(true);
+        const worldCtrlPos = new THREE.Vector3(0, 0, 18);
+        ctrlGroup.localToWorld(worldCtrlPos);
+
+        this.hangarControllers.push({
+          id: `ctrl-${id}`,
+          bayId: id,
+          group: ctrlGroup,
+          position: worldCtrlPos,
+          radius: 14.0,
+          hp: 3, // 3 laser hits OR 1 Proton Torpedo!
+          maxHp: 3,
+          alive: true,
+          beaconRing,
+        });
+      }
+
+      // TIE spawn point sits just inside the glowing hangar bay, launching straight outward along outwardNormal!
+      const spawnPos = worldPos.clone().addScaledVector(outwardNormal, 6);
+      this.hangarBays.push({
+        id,
+        group: g,
+        spawnPos,
+        launchDir: outwardNormal.clone().normalize(),
+        fieldMesh,
+        fieldMat,
+        leftDoor,
+        rightDoor,
+        bayW,
+        doorClosedProgress: 0,
+        sealed: false,
+        flashTimer: 0,
+        inTrench,
+      });
+    };
+
+    // 1. Main Front Docking Bay 327 (HUGE 115m x 56m glowing Imperial bay — impossible to miss!)
+    const bay1Pos = this.spherePoint(
+      THREE.MathUtils.degToRad(6.8),
+      THREE.MathUtils.degToRad(10.5),
+      this.outerRadius - 8,
+    );
+    createBay('docking-bay-327', bay1Pos, new THREE.Vector3().subVectors(bay1Pos, this.center).normalize(), 115, 56, false);
+
+    // 2. Lower-Left Front Launch Bay (105m x 50m!)
+    const bay2Pos = this.spherePoint(
+      THREE.MathUtils.degToRad(-6.8),
+      THREE.MathUtils.degToRad(-10.5),
+      this.outerRadius - 8,
+    );
+    createBay('launch-bay-west', bay2Pos, new THREE.Vector3().subVectors(bay2Pos, this.center).normalize(), 105, 50, false);
+
+    // 3. Equatorial Trench Launch Bay (huge 72m x 42m bay built right into the 76m trench wall!)
+    const bay3Pos = this.equatorPoint(THREE.MathUtils.degToRad(56), this.trenchFloorRadius - 4, 0);
+    const bay3Normal = new THREE.Vector3().subVectors(bay3Pos, this.center).setY(0).normalize();
+    createBay('trench-hangar-bay', bay3Pos, bay3Normal, 72, 42, true);
+  }
+
   private buildSuperlaserDish(): void {
     const lat = THREE.MathUtils.degToRad(26);
     const lon = THREE.MathUtils.degToRad(-21);
@@ -719,18 +1007,18 @@ export class DeathStarLevel {
     for (let deg = 3; deg <= 177; deg += 4.5) {
       const rad = THREE.MathUtils.degToRad(deg);
 
-      for (const yStrip of [-13, 13]) {
-        const p = this.equatorPoint(rad, this.trenchFloorRadius + 1.0, yStrip);
-        const strip = new THREE.Mesh(new THREE.BoxGeometry(20, 1.6, 1.4), guideGlow);
+      for (const yStrip of [-20, 20]) {
+        const p = this.equatorPoint(rad, this.trenchFloorRadius + 1.2, yStrip);
+        const strip = new THREE.Mesh(new THREE.BoxGeometry(22, 1.8, 1.6), guideGlow);
         strip.position.copy(p);
         strip.lookAt(this.center.x, p.y, this.center.z);
         this.stationGroup.add(strip);
       }
 
       for (const sideY of [-1, 1]) {
-        const ribPos = this.equatorPoint(rad, this.trenchFloorRadius + 24, sideY * (this.trenchHalfHeight - 2));
+        const ribPos = this.equatorPoint(rad, this.trenchFloorRadius + 36, sideY * (this.trenchHalfHeight - 3));
         const rib = new THREE.Mesh(
-          new THREE.BoxGeometry(14, 5, 28),
+          new THREE.BoxGeometry(16, 6.5, 40),
           Math.floor(deg) % 9 === 0 ? this.matHullLight : this.matHullDark,
         );
         rib.position.copy(ribPos);
@@ -742,21 +1030,21 @@ export class DeathStarLevel {
     // 3. 22 Iconic Overhanging LEGO Structural Bridges spanning North-to-South every 8 deg (~160m)!
     for (let deg = 8; deg <= 176; deg += 8) {
       const rad = THREE.MathUtils.degToRad(deg);
-      const bPos = this.equatorPoint(rad, this.outerRadius - 5, 0);
+      const bPos = this.equatorPoint(rad, this.outerRadius - 6, 0);
       const bridgeGroup = new THREE.Group();
       bridgeGroup.position.copy(bPos);
       bridgeGroup.lookAt(this.center.x, 0, this.center.z);
       this.stationGroup.add(bridgeGroup);
 
-      addBrick(bridgeGroup, null, 0, 0, 0, 12, this.trenchHalfHeight * 2 + 4, 7.5, this.matHullDark);
-      addBrick(bridgeGroup, null, 0, 0, 4.2, 2.8, 32, 1.4, bridgeAmber);
+      addBrick(bridgeGroup, null, 0, 0, 0, 14, this.trenchHalfHeight * 2 + 6, 9, this.matHullDark);
+      addBrick(bridgeGroup, null, 0, 0, 5.2, 3.2, 48, 1.6, bridgeAmber);
     }
 
     // 4. Dramatic Trench End Bulkhead Wall right behind the Thermal Exhaust Port (theta = 182.5 deg)
     const endRad = THREE.MathUtils.degToRad(182.5);
-    const endPos = this.equatorPoint(endRad, this.trenchFloorRadius + 26, 0);
+    const endPos = this.equatorPoint(endRad, this.trenchFloorRadius + 38, 0);
     const endWall = new THREE.Mesh(
-      new THREE.BoxGeometry(16, this.trenchHalfHeight * 2 + 4, this.trenchDepth + 6),
+      new THREE.BoxGeometry(18, this.trenchHalfHeight * 2 + 6, this.trenchDepth + 8),
       this.matHullDark,
     );
     endWall.position.copy(endPos);
@@ -847,14 +1135,14 @@ export class DeathStarLevel {
       spawnTallTurret(`surface-turret-${idx}`, p, normal, 18, false);
     });
 
-    // B) 10 Tall Raised Trench Turret Bunkers (13m tall!) cleanly spaced across the 180-degree run!
+    // B) 10 Tall Raised Trench Turret Bunkers (16m tall!) cleanly spaced across the roomy 76m x 76m canyon!
     for (let i = 0; i < 10; i++) {
-      const deg = 14 + i * 16.8; // 14 deg -> 165 deg (~330m spacing, fewer & much easier to line up!)
+      const deg = 14 + i * 16.8;
       const rad = THREE.MathUtils.degToRad(deg);
-      const sideY = i % 2 === 0 ? -12.5 : 12.5;
+      const sideY = i % 2 === 0 ? -21 : 21;
       const p = this.equatorPoint(rad, this.trenchFloorRadius - 1, sideY);
       const normal = new THREE.Vector3().subVectors(p, this.center).setY(0).normalize();
-      spawnTallTurret(`trench-turret-${i}`, p, normal, 13, true);
+      spawnTallTurret(`trench-turret-${i}`, p, normal, 16, true);
     }
   }
 

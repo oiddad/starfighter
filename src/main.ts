@@ -167,7 +167,12 @@ function configureActiveLevel(triggerArrivalHyperspace: boolean): void {
 
   if (isDeathStar) {
     deathStarLevel.reset();
-    aiSquadron.spawnDeathStarBattle(deathStarLevel.center, deathStarLevel.outerRadius);
+    aiSquadron.onHangarLaunch = (bay) => deathStarLevel.triggerHangarLaunchFlash(bay);
+    aiSquadron.spawnDeathStarBattle(
+      deathStarLevel.center,
+      deathStarLevel.outerRadius,
+      deathStarLevel.hangarBays,
+    );
     flight.setArenaBounds(deathStarLevel.center, 2250);
     flight.shipRig.position.copy(deathStarLevel.spawnPosition);
     flight.shipRig.quaternion.identity();
@@ -503,22 +508,28 @@ function updateMissionChecklistAndWaypoints(dt: number, inVR: boolean, active: b
   }
 
   const stage = deathStarLevel.stage;
+  const ctrlsLeft = deathStarLevel.getRemainingHangarControllersCount();
   const gensLeft = deathStarLevel.getRemainingGeneratorsCount();
-  const s1Done = stage !== 'shields';
+  const s0Done = stage !== 'hangars';
+  const s1Done = stage === 'trench' || stage === 'escaping' || stage === 'destroyed';
   const s2Done = stage === 'escaping' || stage === 'destroyed';
   const s3Done = stage === 'destroyed';
 
   const items: ChecklistItem[] = [
     {
-      text: s1Done ? '1. Shield Generators Destroyed' : `1. Destroy Shield Gens (${gensLeft} left)`,
-      status: s1Done ? 'done' : 'active',
+      text: s0Done ? '1. Hangar Doors Sealed!' : `1. Hangar Controllers (${ctrlsLeft} left)`,
+      status: s0Done ? 'done' : 'active',
     },
     {
-      text: s2Done ? '2. Exhaust Port Destroyed!' : '2. Torpedo Trench Exhaust Port',
+      text: s1Done ? '2. Shield Generators Down!' : `2. Destroy Shield Gens (${gensLeft} left)`,
+      status: s1Done ? 'done' : s0Done ? 'active' : 'pending',
+    },
+    {
+      text: s2Done ? '3. Exhaust Port Destroyed!' : '3. Torpedo Trench Exhaust Port',
       status: s2Done ? 'done' : s1Done ? 'active' : 'pending',
     },
     {
-      text: s3Done ? '3. Death Star Destroyed!' : '3. Pull Up & Escape Blast!',
+      text: s3Done ? '4. Death Star Destroyed!' : '4. Pull Up & Escape Blast!',
       status: s3Done ? 'done' : stage === 'escaping' ? 'active' : 'pending',
     },
   ];
@@ -553,7 +564,18 @@ function updateMissionChecklistAndWaypoints(dt: number, inVR: boolean, active: b
 
   // Build 3D in-view world-space translucent diamond outlines pointing to active objectives!
   const waypoints: ObjectiveWaypoint[] = [];
-  if (stage === 'shields') {
+  if (stage === 'hangars') {
+    for (const ctrl of deathStarLevel.hangarControllers) {
+      if (!ctrl.alive) continue;
+      waypoints.push({
+        id: ctrl.id,
+        label: 'HANGAR CTRL',
+        position: ctrl.position,
+        colorHex: 0xff8c24,
+        pulse: true,
+      });
+    }
+  } else if (stage === 'shields') {
     for (const gen of deathStarLevel.shieldGenerators) {
       if (!gen.alive) continue;
       waypoints.push({
@@ -724,7 +746,19 @@ function findAimLockTarget(): {
   };
 
   if (activeLevelId === 'death-star-trench') {
-    // 1. Stage 1: Prioritize the 4 giant Shield Generators!
+    // 1. Stage 1: Prioritize Hangar Door Controllers!
+    if (deathStarLevel.stage === 'hangars') {
+      for (const ctrl of deathStarLevel.hangarControllers) {
+        if (!ctrl.alive) continue;
+        evaluate(ctrl.id, ctrl.position, ctrl.radius, 0.5, true, {
+          kind: 'hangar-ctrl',
+          position: ctrl.position,
+          isAlive: () => ctrl.alive,
+        });
+      }
+    }
+
+    // 2. Stage 2: Prioritize the 4 giant Shield Generators!
     if (deathStarLevel.stage === 'shields') {
       for (const gen of deathStarLevel.shieldGenerators) {
         if (!gen.alive) continue;
@@ -766,7 +800,7 @@ function findAimLockTarget(): {
     if (deathStarLevel.stage !== 'destroyed') {
       for (const turret of deathStarLevel.turrets) {
         if (!turret.alive) continue;
-        if (turret.inTrench && deathStarLevel.stage === 'shields') continue;
+        if (turret.inTrench && deathStarLevel.stage !== 'trench') continue;
         evaluate(turret.id, turret.position, turret.radius, 0.95, true, {
           kind: 'turret',
           position: turret.position,
@@ -828,7 +862,18 @@ function collectRadarBlips(): RadarBlip[] {
   const radarRange = activeLevelId === 'death-star-trench' ? 920 : 260;
 
   if (activeLevelId === 'death-star-trench') {
-    if (deathStarLevel.stage === 'shields') {
+    if (deathStarLevel.stage === 'hangars') {
+      // Stage 1: Show live Hangar Door Controllers as pulsing gold objective diamonds!
+      for (const ctrl of deathStarLevel.hangarControllers) {
+        if (!ctrl.alive) continue;
+        tmpRel.subVectors(ctrl.position, shipPos).applyQuaternion(tmpInvShipQuat);
+        radarBlips.push({
+          dx: tmpRel.x / radarRange,
+          dz: -tmpRel.z / radarRange,
+          kind: 'objective',
+        });
+      }
+    } else if (deathStarLevel.stage === 'shields') {
       // Stage 1: Show all remaining Shield Generators as pulsing gold objective diamonds!
       for (const gen of deathStarLevel.shieldGenerators) {
         if (!gen.alive) continue;
@@ -873,7 +918,7 @@ function collectRadarBlips(): RadarBlip[] {
     if (deathStarLevel.stage !== 'destroyed') {
       for (const turret of deathStarLevel.turrets) {
         if (!turret.alive) continue;
-        if (turret.inTrench && deathStarLevel.stage === 'shields') continue;
+        if (turret.inTrench && deathStarLevel.stage !== 'trench') continue;
         tmpRel.subVectors(turret.position, shipPos).applyQuaternion(tmpInvShipQuat);
         if (tmpRel.lengthSq() <= (radarRange * 0.72) ** 2) {
           radarBlips.push({
@@ -1194,6 +1239,24 @@ renderer.setAnimationLoop((now) => {
           addScore(75);
           sound.playBrickExplosion(true);
           flight.pulseHaptics(renderer, 'both', 0.5, 100);
+        },
+        onHangarControllerDestroyed: (_ctrl, allSealed) => {
+          addScore(200);
+          sound.playBrickExplosion(true, true);
+          sound.playHangarDoorSlam();
+          activeCockpit.triggerDroidExcitement();
+          sound.playDroidChirp();
+          if (allSealed) {
+            showAlertBanner('HANGARS SEALED! HIT SHIELD GENS!', 3.8);
+            flight.pulseHaptics(renderer, 'both', 0.9, 320);
+          } else {
+            showAlertBanner('HANGAR DOOR SEALED SHUT!', 2.6);
+            flight.pulseHaptics(renderer, 'both', 0.75, 200);
+          }
+        },
+        onShieldGeneratorLocked: () => {
+          showAlertBanner('SEAL HANGARS FIRST!', 2.2);
+          sound.playShieldHit(false);
         },
         onShieldGeneratorDestroyed: (_gen, allDown) => {
           addScore(250);
