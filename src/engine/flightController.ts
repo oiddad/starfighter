@@ -21,6 +21,8 @@ export interface FlightInputState {
 export class FlightController {
   public readonly shipRig = new THREE.Group();
   private stats: ShipStats = SHIP_STATS.xwing;
+  private arenaCenter = new THREE.Vector3(0, 0, 0);
+  private arenaRadius = FLIGHT_CONFIG.arenaRadius;
   public readonly speedState = {
     throttle01: 0.48,
     currentSpeed: SHIP_STATS.xwing.cruiseSpeed,
@@ -48,6 +50,11 @@ export class FlightController {
   private pendingTorpedoKey = false;
   private pendingHyperspaceKey = false;
 
+  // Smooth animated bounce impulse & deflection state (no jarring 1-frame snap in VR!)
+  private bounceVelocity = new THREE.Vector3();
+  private bounceTargetQuat = new THREE.Quaternion();
+  private bounceTurnTimer = 0;
+
   private readonly tmpEuler = new THREE.Euler(0, 0, 0, 'YXZ');
   private readonly tmpForward = new THREE.Vector3();
 
@@ -61,6 +68,39 @@ export class FlightController {
     this.speedState.boostOverheated = false;
     this.speedState.boostRestTimer = 0;
     this.wasBoosting = false;
+    this.bounceVelocity.set(0, 0, 0);
+    this.bounceTurnTimer = 0;
+  }
+
+  /**
+   * Triggers a smooth, physically readable recoil bounce away from a solid surface!
+   * Instead of snapping rotation in 1 frame, pushes smoothly outward with decaying impulse
+   * while gradually banking the ship's nose away over ~0.42s.
+   */
+  public applyBounceImpulse(surfaceNormal: THREE.Vector3, strength = 68): void {
+    // 1. Outward rebound velocity so you visibly bounce back from the Death Star hull!
+    this.bounceVelocity.copy(surfaceNormal).multiplyScalar(strength);
+
+    // 2. Compute a smooth deflected heading to slerp toward (no sudden snap!)
+    const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(this.shipRig.quaternion).normalize();
+    const inwardDot = forward.dot(surfaceNormal);
+    if (inwardDot < 0.25) {
+      const deflected = forward
+        .clone()
+        .addScaledVector(surfaceNormal, -inwardDot * 1.25 + 0.35)
+        .normalize();
+      const rotDelta = new THREE.Quaternion().setFromUnitVectors(forward, deflected);
+      this.bounceTargetQuat.copy(this.shipRig.quaternion).premultiply(rotDelta).normalize();
+      this.bounceTurnTimer = 0.42;
+    }
+
+    // Brief momentary slowdown on impact so the bounce feels weighty
+    this.speedState.currentSpeed = Math.max(this.stats.minSpeed, this.speedState.currentSpeed * 0.55);
+  }
+
+  public setArenaBounds(center: THREE.Vector3, radius: number): void {
+    this.arenaCenter.copy(center);
+    this.arenaRadius = radius;
   }
 
   public setDesktopActive(active: boolean): void {
@@ -176,10 +216,9 @@ export class FlightController {
     this.shipRig.rotateY(yawStep);
     this.shipRig.rotateZ(rollStep);
 
-    // 3. Gentle Arcade Horizon Auto-Leveling when not actively rolling (reduces VR motion sickness!)
-    if (Math.abs(input.roll) < 0.08) {
+    // 3. Optional horizon auto-leveling (disabled by default for true 6-DOF space flight!)
+    if (FLIGHT_CONFIG.autoLevelStrength > 0 && Math.abs(input.roll) < 0.08) {
       this.tmpEuler.setFromQuaternion(this.shipRig.quaternion, 'YXZ');
-      // Only level when not pointing straight vertically (avoid gimbal jumps)
       if (Math.abs(this.tmpEuler.x) < 1.15) {
         this.tmpEuler.z = THREE.MathUtils.lerp(
           this.tmpEuler.z,
@@ -190,14 +229,27 @@ export class FlightController {
       }
     }
 
-    // 4. Move ship forward along its local -Z axis
+    // 4. Smooth animated bounce deflection & outward rebound impulse (if recently bumped a solid surface!)
+    if (this.bounceTurnTimer > 0) {
+      this.bounceTurnTimer = Math.max(0, this.bounceTurnTimer - dt);
+      this.shipRig.quaternion.slerp(this.bounceTargetQuat, Math.min(1, dt * 6.5));
+    }
+
+    // 5. Move ship forward along its local -Z axis + decaying outward bounce velocity
     this.tmpForward.set(0, 0, -1).applyQuaternion(this.shipRig.quaternion);
     this.shipRig.position.addScaledVector(this.tmpForward, this.speedState.currentSpeed * dt);
 
-    // 5. Soft arena return-to-belt guidance if flying too far from the asteroid field
-    const distFromOrigin = this.shipRig.position.length();
-    if (distFromOrigin > FLIGHT_CONFIG.arenaRadius) {
-      const toCenter = this.shipRig.position.clone().negate().normalize();
+    if (this.bounceVelocity.lengthSq() > 0.25) {
+      this.shipRig.position.addScaledVector(this.bounceVelocity, dt);
+      this.bounceVelocity.multiplyScalar(Math.max(0, 1 - dt * 3.8));
+    } else {
+      this.bounceVelocity.set(0, 0, 0);
+    }
+
+    // 5. Soft arena return guidance if flying too far from the active level's battle space
+    const distFromCenter = this.shipRig.position.distanceTo(this.arenaCenter);
+    if (distFromCenter > this.arenaRadius) {
+      const toCenter = new THREE.Vector3().subVectors(this.arenaCenter, this.shipRig.position).normalize();
       const targetQuat = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, -1), toCenter);
       this.shipRig.quaternion.slerp(targetQuat, Math.min(1, dt * 0.95));
     }
@@ -302,11 +354,15 @@ export class FlightController {
 
     if (!this.desktopActive) return state;
 
-    // Gentle screen-relative mouse steering (feels like Star Wars Squadrons / Freelancer!)
-    const dz = (v: number) => (Math.abs(v) < 0.07 ? 0 : (v - Math.sign(v) * 0.07) / 0.93);
-    state.yaw = -dz(this.mouseSteerX) * 0.95;
-    state.pitch = -dz(this.mouseSteerY) * 0.95;
-    state.roll = -dz(this.mouseSteerX) * 0.45;
+    // Responsive desktop mouse steering (reaches full turn authority well before screen edges!)
+    const mouseCurve = (v: number) => {
+      if (Math.abs(v) < 0.04) return 0;
+      const adjusted = (Math.abs(v) - 0.04) / 0.36; // Full turn at ~40% of half-screen!
+      return Math.sign(v) * Math.min(1, adjusted);
+    };
+    state.yaw = -mouseCurve(this.mouseSteerX) * 1.45;
+    state.pitch = -mouseCurve(this.mouseSteerY) * 1.45;
+    // Keep roll strictly controlled by A/D keys so the ship holds your exact roll orientation!
 
     // Keyboard overrides / extras
     if (this.keys.has('ArrowUp')) state.pitch += 0.85;
@@ -322,9 +378,9 @@ export class FlightController {
     state.firing = this.mouseFiring || this.keys.has('Space');
     state.boosting = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
 
-    state.pitch = THREE.MathUtils.clamp(state.pitch, -1, 1);
-    state.yaw = THREE.MathUtils.clamp(state.yaw, -1, 1);
-    state.roll = THREE.MathUtils.clamp(state.roll, -1, 1);
+    state.pitch = THREE.MathUtils.clamp(state.pitch, -1.5, 1.5);
+    state.yaw = THREE.MathUtils.clamp(state.yaw, -1.5, 1.5);
+    state.roll = THREE.MathUtils.clamp(state.roll, -1.2, 1.2);
 
     return state;
   }

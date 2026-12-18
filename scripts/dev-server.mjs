@@ -87,6 +87,7 @@ server.listen(PORT, '0.0.0.0', () => {
   console.log('  BRICK STARFIGHTER VR — Local HTTPS Server Ready!');
   console.log('=======================================================');
   console.log(`  Desktop Preview:  https://localhost:${PORT}`);
+  console.log(`  3D Model Studio:  https://localhost:${PORT}/inspector.html`);
   if (lanIPs.length > 0) {
     for (const ip of lanIPs) {
       console.log(`  Meta Quest 2 URL: https://${ip}:${PORT}`);
@@ -114,3 +115,4 @@ const scheduleRebuild = () => {
 
 watch(resolve(root, 'src'), { recursive: true }, scheduleRebuild);
 watch(resolve(root, 'index.html'), scheduleRebuild);
+watch(resolve(root, 'inspector.html'), scheduleRebuild);

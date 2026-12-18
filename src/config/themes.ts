@@ -297,7 +297,7 @@ export function getThemesForShip(shipId: ShipId): ShipTheme[] {
  * Easy-to-tweak global combat & world constants
  */
 export const FLIGHT_CONFIG = {
-  autoLevelStrength: 0.65,
+  autoLevelStrength: 0, // Pure 6-DOF space flight — ship stays at whatever roll angle you release at!
   laserSpeed: 315,
   laserLifetime: 1.7,
   torpedoSpeed: 155,
@@ -311,7 +311,7 @@ export const FLIGHT_CONFIG = {
 export interface RadarBlip {
   dx: number;
   dz: number;
-  kind: 'drone' | 'asteroid' | 'ring';
+  kind: 'drone' | 'asteroid' | 'ring' | 'enemy' | 'ally' | 'turret' | 'objective';
 }
 
 export interface CockpitUpdateState {
@@ -329,6 +329,7 @@ export interface CockpitUpdateState {
   boostEnergy01: number;
   boostOverheated: boolean;
   hyperspaceActive: boolean;
+  objectiveText?: string;
 }
 
 /**

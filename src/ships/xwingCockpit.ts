@@ -60,9 +60,9 @@ export class XWingCockpit implements StarfighterCockpit {
   private droidTargetYaw = 0;
   private droidNextLookTime = 1.5;
 
-  // S-Foil state
-  public sFoilsOpen = true;
-  private sFoilProgress = 1; // 1 = open (X attack), 0 = closed (cruise)
+  // S-Foil state — starts CLOSED (Cruise) so pilots lock S-Foils into Attack Position!
+  public sFoilsOpen = false;
+  private sFoilProgress = 0; // 1 = open (X attack), 0 = closed (cruise)
 
   constructor(initialTheme: ShipTheme) {
     this.baseLaserColor = initialTheme.laserColor;

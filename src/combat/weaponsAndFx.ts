@@ -1,5 +1,7 @@
 import * as THREE from 'three';
+import { AiFighter, AiSquadronManager } from '../ai/aiSquadron.js';
 import { FLIGHT_CONFIG } from '../config/themes.js';
+import { DeathStarLevel, DefenseTurret, ShieldGenerator } from '../levels/deathStarLevel.js';
 import { BrickAsteroid, SpaceWorld, TargetDrone } from '../world/spaceWorld.js';
 
 interface LaserBolt {
@@ -7,6 +9,12 @@ interface LaserBolt {
   active: boolean;
   velocity: THREE.Vector3;
   life: number;
+}
+
+export interface HomingTargetRef {
+  kind: 'drone' | 'asteroid' | 'tie' | 'turret' | 'shield-gen' | 'exhaust-port';
+  position: THREE.Vector3;
+  isAlive: () => boolean;
 }
 
 interface ProtonTorpedo {
@@ -17,8 +25,7 @@ interface ProtonTorpedo {
   speed: number;
   life: number;
   trailTimer: number;
-  targetDrone: TargetDrone | null;
-  targetAsteroid: BrickAsteroid | null;
+  target: HomingTargetRef | null;
 }
 
 interface Shockwave {
@@ -43,15 +50,26 @@ interface BrickParticle {
   isStud: boolean;
 }
 
+export interface CombatContext {
+  asteroidWorld: SpaceWorld | null;
+  deathStar: DeathStarLevel | null;
+  aiSquadron: AiSquadronManager | null;
+}
+
 export interface CombatCallbacks {
   onDroneDestroyed: (pos: THREE.Vector3) => void;
   onAsteroidDestroyed: (pos: THREE.Vector3) => void;
   onAsteroidHit: (pos: THREE.Vector3) => void;
+  onEnemyTieDestroyed: (fighter: AiFighter) => void;
+  onTurretDestroyed: (turret: DefenseTurret) => void;
+  onShieldGeneratorDestroyed: (gen: ShieldGenerator, allDown: boolean) => void;
+  onExhaustPortDeflected: () => void;
+  onExhaustPortHit: (pos: THREE.Vector3) => void;
   onTorpedoDetonated: (pos: THREE.Vector3, kills: number) => void;
 }
 
 /**
- * Object-pooled wingtip laser bolts, homing Proton Torpedoes,
+ * Object-pooled player wingtip laser bolts, homing Proton Torpedoes,
  * plasma shockwaves, and LEGO Brick-Stud Explosion FX!
  */
 export class WeaponsAndFx {
@@ -64,8 +82,7 @@ export class WeaponsAndFx {
   private torpedoes: ProtonTorpedo[] = [];
   private shockwaves: Shockwave[] = [];
 
-  // Instanced brick + stud debris particles for joyful LEGO explosions!
-  private readonly maxParticles = 420;
+  private readonly maxParticles = 520;
   private particles: BrickParticle[] = [];
   private brickInstMesh: THREE.InstancedMesh;
   private studInstMesh: THREE.InstancedMesh;
@@ -86,7 +103,6 @@ export class WeaponsAndFx {
   ];
 
   constructor(initialLaserColor: number) {
-    // 1. Pre-allocate pooled laser bolts
     const boltGeo = new THREE.CylinderGeometry(0.085, 0.085, 4.8, 8);
     boltGeo.rotateX(Math.PI * 0.5);
     this.boltMat = new THREE.MeshBasicMaterial({ color: initialLaserColor });
@@ -103,7 +119,6 @@ export class WeaponsAndFx {
       });
     }
 
-    // 2. Pre-allocate 3 glowing Proton Torpedoes (iconic bright cyan-blue & pink plasma orb!)
     for (let i = 0; i < 3; i++) {
       const group = new THREE.Group();
       const core = new THREE.Mesh(
@@ -112,19 +127,11 @@ export class WeaponsAndFx {
       );
       const halo = new THREE.Mesh(
         new THREE.SphereGeometry(0.95, 14, 14),
-        new THREE.MeshBasicMaterial({
-          color: 0x38e8ff,
-          transparent: true,
-          opacity: 0.72,
-        }),
+        new THREE.MeshBasicMaterial({ color: 0x38e8ff, transparent: true, opacity: 0.72 }),
       );
       const ring = new THREE.Mesh(
         new THREE.TorusGeometry(1.15, 0.14, 8, 18),
-        new THREE.MeshBasicMaterial({
-          color: 0xff55cc,
-          transparent: true,
-          opacity: 0.85,
-        }),
+        new THREE.MeshBasicMaterial({ color: 0xff55cc, transparent: true, opacity: 0.85 }),
       );
       group.add(core, halo, ring);
       group.visible = false;
@@ -138,19 +145,16 @@ export class WeaponsAndFx {
         speed: FLIGHT_CONFIG.torpedoSpeed,
         life: 0,
         trailTimer: 0,
-        targetDrone: null,
-        targetAsteroid: null,
+        target: null,
       });
     }
 
-    // 3. Pre-allocate expanding plasma shockwave spheres for Proton Torpedo detonations
     const shockGeo = new THREE.SphereGeometry(1, 20, 16);
-    for (let i = 0; i < 3; i++) {
+    for (let i = 0; i < 4; i++) {
       const mat = new THREE.MeshBasicMaterial({
         color: 0x38e8ff,
         transparent: true,
         opacity: 0.7,
-        wireframe: false,
         side: THREE.DoubleSide,
       });
       const mesh = new THREE.Mesh(shockGeo, mat);
@@ -166,7 +170,6 @@ export class WeaponsAndFx {
       });
     }
 
-    // 4. Pre-allocate InstancedMesh for flying LEGO bricks & round glowing studs!
     const brickGeo = new THREE.BoxGeometry(0.95, 0.6, 0.95);
     const studGeo = new THREE.CylinderGeometry(0.45, 0.45, 0.28, 10);
 
@@ -177,7 +180,6 @@ export class WeaponsAndFx {
       emissive: 0x331a00,
       emissiveIntensity: 0.45,
     });
-
     const studMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
 
     this.brickInstMesh = new THREE.InstancedMesh(brickGeo, particleMat, this.maxParticles);
@@ -210,6 +212,17 @@ export class WeaponsAndFx {
     this.root.add(this.studInstMesh);
   }
 
+  public clearProjectiles(): void {
+    for (const b of this.bolts) {
+      b.active = false;
+      b.mesh.visible = false;
+    }
+    for (const t of this.torpedoes) {
+      t.active = false;
+      t.mesh.visible = false;
+    }
+  }
+
   public setLaserColor(hex: number): void {
     this.boltMat.color.setHex(hex);
   }
@@ -231,8 +244,7 @@ export class WeaponsAndFx {
     origin: THREE.Vector3,
     forwardDir: THREE.Vector3,
     shipSpeed: number,
-    targetDrone: TargetDrone | null,
-    targetAsteroid: BrickAsteroid | null,
+    target: HomingTargetRef | null,
   ): boolean {
     const torp = this.torpedoes.find((t) => !t.active);
     if (!torp) return false;
@@ -243,8 +255,7 @@ export class WeaponsAndFx {
     torp.pos.copy(origin);
     torp.vel.copy(forwardDir).normalize().multiplyScalar(torp.speed);
     torp.trailTimer = 0;
-    torp.targetDrone = targetDrone;
-    torp.targetAsteroid = targetAsteroid;
+    torp.target = target;
     torp.mesh.position.copy(origin);
     torp.mesh.visible = true;
     return true;
@@ -256,6 +267,7 @@ export class WeaponsAndFx {
     spreadSpeed: number,
     rocky = false,
     plasmaAccent = false,
+    scaleMul = 1.0,
   ): void {
     let spawned = 0;
     for (let i = 0; i < this.maxParticles && spawned < count; i++) {
@@ -281,10 +293,10 @@ export class WeaponsAndFx {
         (Math.random() - 0.5) * 10,
         (Math.random() - 0.5) * 10,
       );
-      p.maxLife = 0.75 + Math.random() * 0.85;
+      p.maxLife = (0.75 + Math.random() * 0.9) * Math.min(2.2, scaleMul);
       p.life = p.maxLife;
       p.isStud = Math.random() < 0.54;
-      p.scale = (p.isStud ? 0.65 : 0.95) + Math.random() * 1.05;
+      p.scale = ((p.isStud ? 0.65 : 0.95) + Math.random() * 1.05) * scaleMul;
 
       if (plasmaAccent) {
         p.colorIndex = Math.random() < 0.45 ? 3 : Math.floor(Math.random() * 3);
@@ -307,8 +319,8 @@ export class WeaponsAndFx {
     if (this.studInstMesh.instanceColor) this.studInstMesh.instanceColor.needsUpdate = true;
   }
 
-  public update(dt: number, world: SpaceWorld, callbacks: CombatCallbacks): void {
-    // 1. Advance active laser bolts
+  public update(dt: number, ctx: CombatContext, callbacks: CombatCallbacks): void {
+    // 1. Advance active player laser bolts
     for (const bolt of this.bolts) {
       if (!bolt.active) continue;
 
@@ -321,22 +333,91 @@ export class WeaponsAndFx {
 
       bolt.mesh.position.addScaledVector(bolt.velocity, dt);
       const pos = bolt.mesh.position;
-
       let hit = false;
-      for (const drone of world.drones) {
-        if (!drone.alive) continue;
-        if (this.hitTestSphere(pos, drone.mesh.position, drone.radius + 1.4)) {
-          this.handleDroneHit(drone, pos, world, callbacks);
-          hit = true;
-          break;
+
+      // A) Check Death Star targets (AI TIEs, Turrets, Exhaust Port ray-shield)
+      if (ctx.aiSquadron) {
+        for (const f of ctx.aiSquadron.fighters) {
+          if (!f.alive || f.team !== 'imperial') continue;
+          if (this.hitTestSphere(pos, f.position, f.radius + 1.8)) {
+            if (ctx.aiSquadron.damageFighter(f, 1)) {
+              this.spawnBrickExplosion(f.position, 42, 40, false);
+              callbacks.onEnemyTieDestroyed(f);
+            } else {
+              this.spawnBrickExplosion(pos, 10, 18, false);
+            }
+            hit = true;
+            break;
+          }
         }
       }
 
-      if (!hit) {
-        for (const ast of world.asteroids) {
+      if (!hit && ctx.deathStar && ctx.deathStar.stage !== 'destroyed') {
+        // Check Stage 1 Shield Generators!
+        for (const gen of ctx.deathStar.shieldGenerators) {
+          if (!gen.alive) continue;
+          if (this.hitTestSphere(pos, gen.position, gen.radius + 2.0)) {
+            const res = ctx.deathStar.damageShieldGenerator(gen, 1);
+            if (res.destroyed) {
+              this.spawnShockwave(gen.position, 32);
+              this.spawnBrickExplosion(gen.position, 72, 54, false, true, 1.4);
+              callbacks.onShieldGeneratorDestroyed(gen, res.allDown);
+            } else {
+              this.spawnBrickExplosion(pos, 14, 24, false, true);
+              callbacks.onAsteroidHit(pos);
+            }
+            hit = true;
+            break;
+          }
+        }
+
+        // Check turrets
+        if (!hit) {
+          for (const turret of ctx.deathStar.turrets) {
+            if (!turret.alive) continue;
+            if (this.hitTestSphere(pos, turret.position, turret.radius + 2.0)) {
+              if (ctx.deathStar.damageTurret(turret, 1)) {
+                this.spawnBrickExplosion(turret.position, 44, 42, true);
+                callbacks.onTurretDestroyed(turret);
+              } else {
+                this.spawnBrickExplosion(pos, 10, 18, true);
+                callbacks.onAsteroidHit(pos);
+              }
+              hit = true;
+              break;
+            }
+          }
+        }
+
+        // Lasers spark harmlessly off the ray-shielded Thermal Exhaust Port -> remind pilot to use Proton Torpedo!
+        if (
+          !hit &&
+          ctx.deathStar.stage === 'trench' &&
+          ctx.deathStar.exhaustPortAlive &&
+          this.hitTestSphere(pos, ctx.deathStar.exhaustPortPos, ctx.deathStar.exhaustPortRadius)
+        ) {
+          this.spawnBrickExplosion(pos, 12, 22, false, true);
+          callbacks.onExhaustPortDeflected();
+          hit = true;
+        }
+      }
+
+      // B) Check Asteroid Playground targets (drones & asteroids)
+      if (!hit && ctx.asteroidWorld) {
+        for (const drone of ctx.asteroidWorld.drones) {
+          if (!drone.alive) continue;
+          if (this.hitTestSphere(pos, drone.mesh.position, drone.radius + 1.4)) {
+            this.handleDroneHit(drone, pos, ctx.asteroidWorld, callbacks);
+            hit = true;
+            break;
+          }
+        }
+      }
+      if (!hit && ctx.asteroidWorld) {
+        for (const ast of ctx.asteroidWorld.asteroids) {
           if (!ast.alive) continue;
           if (this.hitTestSphere(pos, ast.mesh.position, ast.radius + 1.0)) {
-            this.handleAsteroidHit(ast, pos, world, callbacks);
+            this.handleAsteroidHit(ast, pos, ctx.asteroidWorld, callbacks);
             hit = true;
             break;
           }
@@ -355,22 +436,16 @@ export class WeaponsAndFx {
 
       torp.life -= dt;
       if (torp.life <= 0) {
-        this.detonateTorpedo(torp, world, callbacks);
+        this.detonateTorpedo(torp, ctx, callbacks);
         continue;
       }
 
-      // Smooth 3D homing guidance toward locked target (drone or asteroid)
-      let lockPos: THREE.Vector3 | null = null;
-      if (torp.targetDrone && torp.targetDrone.alive) {
-        lockPos = torp.targetDrone.mesh.position;
-      } else if (torp.targetAsteroid && torp.targetAsteroid.alive) {
-        lockPos = torp.targetAsteroid.mesh.position;
-      }
-
-      if (lockPos) {
-        this.tmpDir.subVectors(lockPos, torp.pos).normalize();
+      // Strong Star Wars curve-into-the-shaft homing when locked onto Exhaust Port or enemy!
+      if (torp.target && torp.target.isAlive()) {
+        this.tmpDir.subVectors(torp.target.position, torp.pos).normalize();
         const curDir = torp.vel.clone().normalize();
-        curDir.lerp(this.tmpDir, Math.min(1, dt * 5.2)).normalize();
+        const turnAgility = torp.target.kind === 'exhaust-port' ? 7.5 : 5.4;
+        curDir.lerp(this.tmpDir, Math.min(1, dt * turnAgility)).normalize();
         torp.vel.copy(curDir).multiplyScalar(torp.speed);
       }
 
@@ -379,24 +454,72 @@ export class WeaponsAndFx {
       torp.mesh.rotation.z += dt * 9;
       torp.mesh.rotation.x += dt * 5;
 
-      // Emit sparkling cyan plasma stud trail behind the torpedo!
       torp.trailTimer -= dt;
       if (torp.trailTimer <= 0) {
-        torp.trailTimer = 0.035;
+        torp.trailTimer = 0.032;
         this.spawnTrailSpark(torp.pos);
       }
 
-      // Proximity impact detection against any drone or asteroid
-      let shouldDetonate = false;
-      for (const drone of world.drones) {
-        if (!drone.alive) continue;
-        if (this.hitTestSphere(torp.pos, drone.mesh.position, drone.radius + 3.2)) {
-          shouldDetonate = true;
-          break;
+      // Check direct impact with Death Star Thermal Exhaust Port FIRST (Stage 2)!
+      if (
+        ctx.deathStar &&
+        ctx.deathStar.stage === 'trench' &&
+        ctx.deathStar.exhaustPortAlive &&
+        this.hitTestSphere(torp.pos, ctx.deathStar.exhaustPortPos, ctx.deathStar.exhaustPortRadius + 5.5)
+      ) {
+        if (ctx.deathStar.triggerExhaustPortHit()) {
+          torp.active = false;
+          torp.mesh.visible = false;
+          this.spawnShockwave(ctx.deathStar.exhaustPortPos, 42);
+          this.spawnBrickExplosion(ctx.deathStar.exhaustPortPos, 110, 72, false, true, 1.5);
+          callbacks.onExhaustPortHit(ctx.deathStar.exhaustPortPos);
+          continue;
         }
       }
-      if (!shouldDetonate) {
-        for (const ast of world.asteroids) {
+
+      let shouldDetonate = false;
+
+      if (ctx.deathStar && ctx.deathStar.stage === 'shields') {
+        for (const gen of ctx.deathStar.shieldGenerators) {
+          if (!gen.alive) continue;
+          if (this.hitTestSphere(torp.pos, gen.position, gen.radius + 4.5)) {
+            shouldDetonate = true;
+            break;
+          }
+        }
+      }
+
+      if (!shouldDetonate && ctx.aiSquadron) {
+        for (const f of ctx.aiSquadron.fighters) {
+          if (!f.alive || f.team !== 'imperial') continue;
+          if (this.hitTestSphere(torp.pos, f.position, f.radius + 3.5)) {
+            shouldDetonate = true;
+            break;
+          }
+        }
+      }
+
+      if (!shouldDetonate && ctx.deathStar && ctx.deathStar.stage !== 'destroyed') {
+        for (const turret of ctx.deathStar.turrets) {
+          if (!turret.alive) continue;
+          if (this.hitTestSphere(torp.pos, turret.position, turret.radius + 3.5)) {
+            shouldDetonate = true;
+            break;
+          }
+        }
+      }
+
+      if (!shouldDetonate && ctx.asteroidWorld) {
+        for (const drone of ctx.asteroidWorld.drones) {
+          if (!drone.alive) continue;
+          if (this.hitTestSphere(torp.pos, drone.mesh.position, drone.radius + 3.2)) {
+            shouldDetonate = true;
+            break;
+          }
+        }
+      }
+      if (!shouldDetonate && ctx.asteroidWorld) {
+        for (const ast of ctx.asteroidWorld.asteroids) {
           if (!ast.alive) continue;
           if (this.hitTestSphere(torp.pos, ast.mesh.position, ast.radius + 2.8)) {
             shouldDetonate = true;
@@ -406,7 +529,7 @@ export class WeaponsAndFx {
       }
 
       if (shouldDetonate) {
-        this.detonateTorpedo(torp, world, callbacks);
+        this.detonateTorpedo(torp, ctx, callbacks);
       }
     }
 
@@ -467,6 +590,18 @@ export class WeaponsAndFx {
     }
   }
 
+  public spawnShockwave(center: THREE.Vector3, maxRadius: number): void {
+    const sw = this.shockwaves.find((item) => !item.active);
+    if (!sw) return;
+    sw.active = true;
+    sw.maxRadius = maxRadius;
+    sw.life = sw.maxLife;
+    sw.mesh.position.copy(center);
+    sw.mesh.scale.setScalar(1);
+    sw.mat.opacity = 0.72;
+    sw.mesh.visible = true;
+  }
+
   private spawnTrailSpark(origin: THREE.Vector3): void {
     const p = this.particles.find((item) => !item.active);
     if (!p) return;
@@ -481,14 +616,14 @@ export class WeaponsAndFx {
     p.life = 0.35;
     p.isStud = true;
     p.scale = 0.72;
-    p.colorIndex = 3; // Bright glowing cyan stud!
+    p.colorIndex = 3;
     this.studInstMesh.setColorAt(idx, this.explosionPalette[3]);
     if (this.studInstMesh.instanceColor) this.studInstMesh.instanceColor.needsUpdate = true;
   }
 
   private detonateTorpedo(
     torp: ProtonTorpedo,
-    world: SpaceWorld,
+    ctx: CombatContext,
     callbacks: CombatCallbacks,
   ): void {
     torp.active = false;
@@ -497,37 +632,72 @@ export class WeaponsAndFx {
     const blastPos = torp.pos.clone();
     const blastRadius = FLIGHT_CONFIG.torpedoBlastRadius;
 
-    // Trigger expanding shockwave sphere!
-    const sw = this.shockwaves.find((item) => !item.active);
-    if (sw) {
-      sw.active = true;
-      sw.life = sw.maxLife;
-      sw.mesh.position.copy(blastPos);
-      sw.mesh.scale.setScalar(1);
-      sw.mat.opacity = 0.7;
-      sw.mesh.visible = true;
-    }
-
-    // Massive area-of-effect LEGO brick & plasma stud explosion!
+    this.spawnShockwave(blastPos, blastRadius);
     this.spawnBrickExplosion(blastPos, 85, 58, false, true);
 
     let kills = 0;
-    for (const drone of world.drones) {
-      if (!drone.alive) continue;
-      if (this.hitTestSphere(blastPos, drone.mesh.position, blastRadius + drone.radius)) {
-        if (world.damageDrone(drone, 10)) {
-          kills++;
-          callbacks.onDroneDestroyed(drone.mesh.position);
+
+    if (ctx.aiSquadron) {
+      for (const f of ctx.aiSquadron.fighters) {
+        if (!f.alive || f.team !== 'imperial') continue;
+        if (this.hitTestSphere(blastPos, f.position, blastRadius + f.radius)) {
+          if (ctx.aiSquadron.damageFighter(f, 10)) {
+            kills++;
+            callbacks.onEnemyTieDestroyed(f);
+          }
         }
       }
     }
 
-    for (const ast of world.asteroids) {
-      if (!ast.alive) continue;
-      if (this.hitTestSphere(blastPos, ast.mesh.position, blastRadius + ast.radius)) {
-        if (world.damageAsteroid(ast, 10)) {
+    if (ctx.deathStar && ctx.deathStar.stage !== 'destroyed') {
+      for (const gen of ctx.deathStar.shieldGenerators) {
+        if (!gen.alive) continue;
+        if (this.hitTestSphere(blastPos, gen.position, blastRadius + gen.radius)) {
+          const res = ctx.deathStar.damageShieldGenerator(gen, 10);
+          if (res.destroyed) {
+            kills++;
+            callbacks.onShieldGeneratorDestroyed(gen, res.allDown);
+          }
+        }
+      }
+      for (const turret of ctx.deathStar.turrets) {
+        if (!turret.alive) continue;
+        if (this.hitTestSphere(blastPos, turret.position, blastRadius + turret.radius)) {
+          if (ctx.deathStar.damageTurret(turret, 10)) {
+            kills++;
+            callbacks.onTurretDestroyed(turret);
+          }
+        }
+      }
+      if (
+        ctx.deathStar.stage === 'trench' &&
+        ctx.deathStar.exhaustPortAlive &&
+        this.hitTestSphere(blastPos, ctx.deathStar.exhaustPortPos, blastRadius + 5)
+      ) {
+        if (ctx.deathStar.triggerExhaustPortHit()) {
           kills++;
-          callbacks.onAsteroidDestroyed(ast.mesh.position);
+          callbacks.onExhaustPortHit(ctx.deathStar.exhaustPortPos);
+        }
+      }
+    }
+
+    if (ctx.asteroidWorld) {
+      for (const drone of ctx.asteroidWorld.drones) {
+        if (!drone.alive) continue;
+        if (this.hitTestSphere(blastPos, drone.mesh.position, blastRadius + drone.radius)) {
+          if (ctx.asteroidWorld.damageDrone(drone, 10)) {
+            kills++;
+            callbacks.onDroneDestroyed(drone.mesh.position);
+          }
+        }
+      }
+      for (const ast of ctx.asteroidWorld.asteroids) {
+        if (!ast.alive) continue;
+        if (this.hitTestSphere(blastPos, ast.mesh.position, blastRadius + ast.radius)) {
+          if (ctx.asteroidWorld.damageAsteroid(ast, 10)) {
+            kills++;
+            callbacks.onAsteroidDestroyed(ast.mesh.position);
+          }
         }
       }
     }
