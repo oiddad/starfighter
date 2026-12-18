@@ -467,6 +467,119 @@ export class SoundEngine {
     osc.stop(now + 0.3);
   }
 
+  /** Heavy mechanical blast-door grinding + deep hydraulic SLAM when a Death Star Hangar seals shut! */
+  public playHangarDoorSlam(): void {
+    if (!this.ctx || !this.masterGain) return;
+    const now = this.ctx.currentTime;
+
+    // 1. Mechanical door grinding rumble (0.0 - 0.95s)
+    const grind = this.ctx.createOscillator();
+    const gFilter = this.ctx.createBiquadFilter();
+    const gGain = this.ctx.createGain();
+    grind.type = 'sawtooth';
+    grind.frequency.setValueAtTime(68, now);
+    grind.frequency.linearRampToValueAtTime(52, now + 0.95);
+    gFilter.type = 'lowpass';
+    gFilter.frequency.value = 190;
+    gGain.gain.setValueAtTime(0.24, now);
+    gGain.gain.linearRampToValueAtTime(0.28, now + 0.85);
+    gGain.gain.exponentialRampToValueAtTime(0.001, now + 1.0);
+    grind.connect(gFilter);
+    gFilter.connect(gGain);
+    gGain.connect(this.masterGain);
+    grind.start(now);
+    grind.stop(now + 1.02);
+
+    // 2. Massive metallic CLANK-THUD when the two doors lock shut (t = 0.92s)
+    const slam = this.ctx.createOscillator();
+    const sGain = this.ctx.createGain();
+    slam.type = 'sine';
+    slam.frequency.setValueAtTime(140, now + 0.92);
+    slam.frequency.exponentialRampToValueAtTime(28, now + 1.28);
+    sGain.gain.setValueAtTime(0.65, now + 0.92);
+    sGain.gain.exponentialRampToValueAtTime(0.001, now + 1.32);
+    slam.connect(sGain);
+    sGain.connect(this.masterGain);
+    slam.start(now + 0.92);
+    slam.stop(now + 1.35);
+  }
+
+  /** Iconic howling Doppler TIE Fighter flyby screech when an enemy TIE zips past your cockpit! */
+  public playTieFlyby(): void {
+    if (!this.ctx || !this.masterGain) return;
+    const now = this.ctx.currentTime;
+    const dur = 0.72;
+
+    const osc1 = this.ctx.createOscillator();
+    const osc2 = this.ctx.createOscillator();
+    const filter = this.ctx.createBiquadFilter();
+    const gain = this.ctx.createGain();
+
+    osc1.type = 'sawtooth';
+    osc2.type = 'triangle';
+    // Classic Star Wars TIE Doppler drop: NEEEEEEE-YOOOOWWW!
+    osc1.frequency.setValueAtTime(760, now);
+    osc1.frequency.exponentialRampToValueAtTime(340, now + dur);
+    osc2.frequency.setValueAtTime(910, now);
+    osc2.frequency.exponentialRampToValueAtTime(405, now + dur);
+
+    filter.type = 'bandpass';
+    filter.Q.value = 3.2;
+    filter.frequency.setValueAtTime(980, now);
+    filter.frequency.exponentialRampToValueAtTime(360, now + dur);
+
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.24, now + 0.18);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+
+    osc1.connect(filter);
+    osc2.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.masterGain);
+    osc1.start(now);
+    osc2.start(now);
+    osc1.stop(now + dur + 0.02);
+    osc2.stop(now + dur + 0.02);
+  }
+
+  /** Monumental Death Star Supernova Explosion + triumphant heroic brass-like synth chord! */
+  public playDeathStarExplosion(): void {
+    if (!this.ctx || !this.masterGain) return;
+    const now = this.ctx.currentTime;
+
+    // 1. Massive seismic Death Star explosion boom
+    this.playBrickExplosion(true, true);
+
+    const sub = this.ctx.createOscillator();
+    const subG = this.ctx.createGain();
+    sub.type = 'sine';
+    sub.frequency.setValueAtTime(95, now);
+    sub.frequency.exponentialRampToValueAtTime(24, now + 1.8);
+    subG.gain.setValueAtTime(0.75, now);
+    subG.gain.exponentialRampToValueAtTime(0.001, now + 1.9);
+    sub.connect(subG);
+    subG.connect(this.masterGain);
+    sub.start(now);
+    sub.stop(now + 1.95);
+
+    // 2. Heroic Rebel Victory fanfare chord (starts 0.6s after detonation!)
+    const notes = [392.0, 523.25, 659.25, 783.99];
+    notes.forEach((f, idx) => {
+      if (!this.ctx || !this.masterGain) return;
+      const start = now + 0.6 + idx * 0.12;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(f, start);
+      gain.gain.setValueAtTime(0.18, start);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + 0.95);
+      osc.connect(gain);
+      gain.connect(this.masterGain);
+      osc.start(start);
+      osc.stop(start + 1.0);
+    });
+  }
+
   /** Subtle crisp tactical beep when target brackets lock onto a drone */
   public playTargetLock(): void {
     if (!this.ctx || !this.masterGain) return;

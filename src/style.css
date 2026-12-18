@@ -39,6 +39,93 @@ canvas {
   gap: 16px;
 }
 
+.left-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.objective-badge {
+  display: inline-flex;
+  align-items: center;
+  background: rgba(25, 20, 8, 0.8);
+  border: 1px solid rgba(255, 224, 66, 0.55);
+  border-radius: 999px;
+  padding: 7px 14px;
+  font-weight: 800;
+  font-size: 0.8rem;
+  letter-spacing: 0.08em;
+  color: #ffe45e;
+  backdrop-filter: blur(8px);
+}
+
+.checklist-card {
+  position: fixed;
+  top: 72px;
+  left: 24px;
+  width: 295px;
+  background: rgba(7, 16, 32, 0.78);
+  border: 1px solid rgba(56, 232, 255, 0.5);
+  border-radius: 12px;
+  padding: 10px 14px;
+  backdrop-filter: blur(8px);
+  transition: opacity 0.2s ease;
+}
+
+.checklist-card.hidden {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.checklist-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 0.74rem;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  color: #38e8ff;
+  border-bottom: 1px solid rgba(56, 232, 255, 0.25);
+  padding-bottom: 6px;
+  margin-bottom: 7px;
+}
+
+#checklist-timer {
+  color: #ffe042;
+  font-size: 0.86rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.checklist-items {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 0.78rem;
+  line-height: 1.35;
+}
+
+.checklist-items li {
+  padding: 3px 6px;
+  border-radius: 6px;
+}
+
+.checklist-items li.done {
+  color: #48ff84;
+  font-weight: 700;
+}
+
+.checklist-items li.active {
+  color: #ffe45e;
+  background: rgba(255, 224, 66, 0.14);
+  font-weight: 700;
+}
+
+.checklist-items li.pending {
+  color: rgba(180, 204, 238, 0.62);
+}
+
 .badge {
   display: inline-flex;
   align-items: center;
@@ -159,6 +246,51 @@ canvas {
   color: #b7c8e6;
   font-size: 0.95rem;
   margin-bottom: 18px;
+}
+
+.mission-row {
+  display: grid;
+  grid-template-columns: 1.25fr 1fr;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.mission-col {
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 12px;
+  padding: 9px 10px;
+}
+
+.pill-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+}
+
+.pill-btn {
+  padding: 6px 11px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: rgba(255, 255, 255, 0.06);
+  color: #e6f0ff;
+  font-size: 0.76rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: transform 0.12s ease, border-color 0.15s ease, background 0.15s ease;
+}
+
+.pill-btn:hover {
+  transform: translateY(-1px);
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.pill-btn.selected {
+  border-color: #38e8ff;
+  background: rgba(56, 232, 255, 0.2);
+  color: #ffffff;
+  box-shadow: 0 0 12px rgba(56, 232, 255, 0.25);
 }
 
 .ship-picker {
@@ -365,6 +497,7 @@ canvas {
 }
 
 @media (max-width: 560px) {
+  .mission-row,
   .ship-cards,
   .controls-grid {
     grid-template-columns: 1fr;

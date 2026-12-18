@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Brick Starfighter VR — 3D Level &amp; Model Inspector</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%232462d1'/%3E%3Ccircle cx='16' cy='16' r='8' fill='%2338e8ff'/%3E%3C/svg%3E" />
+    <link rel="stylesheet" href="./inspector.css" />
+    <script type="importmap">
+      {
+        "imports": {
+          "three": "./vendor/three.module.js"
+        }
+      }
+    </script>
+  </head>
+  <body>
+    <div id="viewport"></div>
+
+    <aside id="sidebar">
+      <div class="sidebar-header">
+        <div>
+          <h1>3D STUDIO INSPECTOR</h1>
+          <p class="sub">Inspect levels, Death Star layout &amp; brick models</p>
+        </div>
+        <a href="./" class="play-link">PLAY GAME</a>
+      </div>
+
+      <section class="panel-section">
+        <h2>1. SCENE / MODEL</h2>
+        <div id="scene-list" class="btn-stack"></div>
+      </section>
+
+      <section class="panel-section">
+        <h2>2. CAMERA VIEWS</h2>
+        <div id="camera-presets" class="preset-grid"></div>
+      </section>
+
+      <section class="panel-section" id="model-options-section" style="display: none">
+        <h2>3. MODEL OPTIONS</h2>
+        <div id="model-options" class="btn-row"></div>
+      </section>
+
+      <section class="panel-section">
+        <h2>VIEWPORT TOOLS</h2>
+        <div class="toggle-grid">
+          <label><input type="checkbox" id="chk-grid" checked /> Scale Grid</label>
+          <label><input type="checkbox" id="chk-guides" checked /> Flight Guides</label>
+          <label><input type="checkbox" id="chk-wireframe" /> Wireframe</label>
+          <label><input type="checkbox" id="chk-autorotate" /> Turntable Spin</label>
+        </div>
+      </section>
+
+      <section class="panel-section info-box">
+        <h2>SPECIFICATIONS</h2>
+        <div id="scene-specs" class="specs-text"></div>
+      </section>
+
+      <div class="controls-help">
+        <strong>Mouse Controls:</strong><br />
+        Left-Drag: Orbit 360&deg;<br />
+        Right-Drag / Shift+Drag: Pan<br />
+        Scroll Wheel: Zoom In/Out<br />
+        WASD / Q / E: Free-Move Focus
+      </div>
+    </aside>
+
+    <div id="cam-readout"></div>
+
+    <script type="module" src="./js/inspector.js"></script>
+  </body>
+</html>

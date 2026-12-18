@@ -16,7 +16,9 @@ export function buildAll() {
 
   // Copy static assets + Three.js ES module into dist/
   copyFileSync(resolve(root, 'index.html'), resolve(distDir, 'index.html'));
+  copyFileSync(resolve(root, 'inspector.html'), resolve(distDir, 'inspector.html'));
   copyFileSync(resolve(root, 'src/style.css'), resolve(distDir, 'style.css'));
+  copyFileSync(resolve(root, 'src/inspector.css'), resolve(distDir, 'inspector.css'));
   copyFileSync(
     resolve(root, 'node_modules/three/build/three.module.js'),
     resolve(vendorDir, 'three.module.js'),

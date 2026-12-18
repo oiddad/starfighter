@@ -159,6 +159,18 @@ export class HyperspaceFx {
     return true;
   }
 
+  /**
+   * Cinematic mission arrival: starts ALREADY inside the swirling hyperspace vortex
+   * and dramatically snaps out into realspace right in front of the Death Star!
+   */
+  public triggerArrivalDropIn(): void {
+    this.active = true;
+    this.timer = this.totalDuration * 0.42; // Starts mid-tunnel (~2.6s remaining -> bright exit snap!)
+    this.midpointTriggered = true;
+    this.onMidpoint = null;
+    this.root.visible = true;
+  }
+
   public update(dt: number, boosting: boolean): void {
     let streakOpacity = 0;
     let tunnelOpacity = 0;

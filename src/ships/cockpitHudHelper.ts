@@ -395,11 +395,32 @@ export class CockpitHudHelper {
     for (const b of blips) {
       const bx = cx + THREE.MathUtils.clamp(b.dx, -0.96, 0.96) * r;
       const by = cy - THREE.MathUtils.clamp(b.dz, -0.96, 0.96) * r;
-      if (b.kind === 'drone') {
-        ctx.fillStyle = '#ff4638';
+      if (b.kind === 'objective') {
+        // Pulsing gold diamond for Thermal Exhaust Port!
+        ctx.fillStyle = '#ffe038';
+        ctx.beginPath();
+        ctx.moveTo(bx, by - 8);
+        ctx.lineTo(bx + 7, by);
+        ctx.lineTo(bx, by + 8);
+        ctx.lineTo(bx - 7, by);
+        ctx.closePath();
+        ctx.fill();
+      } else if (b.kind === 'enemy' || b.kind === 'drone') {
+        ctx.fillStyle = '#ff3d30';
         ctx.beginPath();
         ctx.arc(bx, by, 5.5, 0, Math.PI * 2);
         ctx.fill();
+      } else if (b.kind === 'ally') {
+        ctx.fillStyle = '#38d9ff';
+        ctx.beginPath();
+        ctx.moveTo(bx, by - 5.5);
+        ctx.lineTo(bx - 4.5, by + 4.5);
+        ctx.lineTo(bx + 4.5, by + 4.5);
+        ctx.closePath();
+        ctx.fill();
+      } else if (b.kind === 'turret') {
+        ctx.fillStyle = '#ff9824';
+        ctx.fillRect(bx - 3.5, by - 3.5, 7, 7);
       } else if (b.kind === 'ring') {
         ctx.strokeStyle = '#3ef0ff';
         ctx.lineWidth = 2.5;
@@ -407,9 +428,9 @@ export class CockpitHudHelper {
         ctx.arc(bx, by, 5.5, 0, Math.PI * 2);
         ctx.stroke();
       } else {
-        ctx.fillStyle = 'rgba(185, 220, 200, 0.55)';
+        ctx.fillStyle = 'rgba(185, 220, 200, 0.5)';
         ctx.beginPath();
-        ctx.arc(bx, by, 3, 0, Math.PI * 2);
+        ctx.arc(bx, by, 2.8, 0, Math.PI * 2);
         ctx.fill();
       }
     }
@@ -459,14 +480,18 @@ export class CockpitHudHelper {
 
     ctx.fillStyle = state.hyperspaceActive
       ? '#70eeff'
-      : state.boosting
-        ? '#38d9ff'
-        : this.palette.accentHex;
-    ctx.font = 'bold 16px monospace';
+      : state.objectiveText
+        ? '#ffe048'
+        : state.boosting
+          ? '#38d9ff'
+          : this.palette.accentHex;
+    ctx.font = 'bold 14px monospace';
     const modeStr = state.hyperspaceActive
       ? 'HYPERSPACE!'
-      : this.palette.modeLabel(state, sFoilsOpen);
-    ctx.fillText(modeStr, 214, 46);
+      : state.objectiveText
+        ? state.objectiveText.slice(0, 22)
+        : this.palette.modeLabel(state, sFoilsOpen);
+    ctx.fillText(modeStr, 198, 46);
 
     // BOLD, HIGH-CONTRAST SHIELD BAR (Full width, tall, unmistakable in VR!)
     const barX = 16;
